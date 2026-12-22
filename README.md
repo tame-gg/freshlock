@@ -1,10 +1,10 @@
+<a href="https://tame.gg/projects/freshlock"><img src="docs/images/banner.svg" width="100%" alt="FreshLock: Touch ID for any app on your Mac. A fingerprint clears the shutter covering a window."></a>
+
 <div align="center">
 
-# 🔒 FreshLock, a tame.gg project!
+# FreshLock
 
 **Protect any macOS app behind Touch ID, Apple Watch, or your Mac password.**
-
-**MacOS App Locker | App Authenticator**
 
 iOS and iPadOS let you lock individual apps behind Face ID / Touch ID. macOS has
 no native equivalent. **FreshLock** is the closest, honest implementation built
@@ -21,23 +21,23 @@ no Electron.
 
 ## Features
 
-- 🔐 **Native authentication** - Apple's own LocalAuthentication sheet (Touch ID,
+- **Native authentication** - Apple's own LocalAuthentication sheet (Touch ID,
   Apple Watch, or macOS password). FreshLock never draws a password field and never
   sees your password.
-- 🖥️ **Lock any app** - Finder, Terminal, Safari, System Settings, or anything in
+- **Lock any app** - Finder, Terminal, Safari, System Settings, or anything in
   `/Applications`.
-- 🎨 **Beautiful overlay** - blurred, material-based lock screen with light/dark
+- **Beautiful overlay** - blurred, material-based lock screen with light/dark
   support and reduced-motion friendliness.
-- ⏱️ **Flexible auto-relock** - every launch, after N minutes, on sleep, on screen
+- **Flexible auto-relock** - every launch, after N minutes, on sleep, on screen
   lock, on inactivity, on switching away, or manual only.
-- 🧭 **Menu-bar first** - Lock All, Unlock Until Sleep, preferences, and more from
+- **Menu-bar first** - Lock All, Unlock Until Sleep, preferences, and more from
   the menu bar. No Dock clutter (`LSUIElement`).
-- 🚀 **Launch at login** via `SMAppService`.
-- 🔍 **Searchable catalogue** with favorites and categories.
-- 📤 **Import / export / backup** your configuration as JSON (iCloud-sync ready).
-- ♿ **Accessible** - VoiceOver labels, keyboard navigation, reduced motion.
-- 🌍 **Localized** - English, Spanish and French (easy to add more).
-- 🪶 **Featherweight** - Accessibility-driven window covering; no hide/activate
+- **Launch at login** via `SMAppService`.
+- **Searchable catalogue** with favorites and categories.
+- **Import / export / backup** your configuration as JSON (iCloud-sync ready).
+- **Accessible** - VoiceOver labels, keyboard navigation, reduced motion.
+- **Localized** - English, Spanish and French (easy to add more).
+- **Featherweight** - Accessibility-driven window covering; no hide/activate
   churn during Touch ID.
 
 ## Installation
