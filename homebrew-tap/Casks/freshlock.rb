@@ -1,8 +1,9 @@
 cask "freshlock" do
-  version "2.1"
-  sha256 "40fd95ef12a416680465e72a1f1eeaaa5678ca9e28cdb063c5a19e9286c5b403"
+  version "2.2"
+  sha256 "d4c1f789cb82e4786a4664a016acc942a865c1d93d5f5c5614982b3ddb84f9c7"
 
-  url "https://github.com/tame-gg/freshlock/releases/download/v#{version}/FreshLock.zip"
+  url "https://cdn.tame.gg/freshlock/#{version}/#{sha256}/FreshLock.zip"
+  auto_updates true
   name "FreshLock"
   desc "Protect any macOS app with Touch ID, Apple Watch, or your Mac password"
   homepage "https://github.com/tame-gg/freshlock"

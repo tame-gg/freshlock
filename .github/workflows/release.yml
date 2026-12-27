@@ -3,7 +3,7 @@ name: Release
 on:
   push:
     tags:
-      - "v*.*.*"
+      - "v*.*"
 
 permissions:
   contents: write
@@ -45,13 +45,8 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          draft: true
           files: |
             dist/FreshLock.zip
             dist/FreshLock.zip.sha256
           generate_release_notes: true
-
-      - name: Bump Homebrew cask
-        env:
-          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-        if: ${{ env.GH_TOKEN != '' }}
-        run: Scripts/update-cask.sh "${GITHUB_REF_NAME#v}" dist/FreshLock.zip.sha256

@@ -17,6 +17,7 @@
 //
 
 import AppKit
+import Sparkle
 import FreshLockCore
 import FreshLockEngine
 
@@ -25,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Retained for the lifetime of the app so onboarding can be replayed.
     private var onboarding: OnboardingPresenter?
     /// Owns the menu-bar status item.
+    private(set) static var updates: SPUStandardUpdaterController?
     private var statusBar: StatusBarController?
 
     /// Skip quit auth for the duplicate-instance handoff only (second copy exits
@@ -51,6 +53,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated {
             let env = AppEnvironment.shared
             env.startServices()
+            if Bundle.main.bundleURL.pathExtension == "app" {
+                Self.updates = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+            }
             statusBar = StatusBarController(environment: env)
 
             let presenter = OnboardingPresenter(loginItem: env.helperLoginItem)

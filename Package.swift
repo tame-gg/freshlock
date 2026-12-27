@@ -28,6 +28,9 @@ let package = Package(
         .executable(name: "FreshLockHelper", targets: ["FreshLockHelper"]),
         .executable(name: "FreshLockEnforceExtension", targets: ["FreshLockEnforceExtension"])
     ],
+    dependencies: [
+        .package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.11.1")
+    ],
     targets: [
         .target(
             name: "FreshLockCore",
@@ -57,7 +60,10 @@ let package = Package(
         ),
         .executableTarget(
             name: "FreshLock",
-            dependencies: ["FreshLockCore", "FreshLockEngine", "FreshLockEnforce"],
+            dependencies: [
+                "FreshLockCore", "FreshLockEngine", "FreshLockEnforce",
+                .product(name: "Sparkle", package: "Sparkle")
+            ],
             path: "Sources/FreshLock",
             swiftSettings: [
                 .swiftLanguageMode(.v6)

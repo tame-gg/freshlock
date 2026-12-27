@@ -155,6 +155,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         add(menu, "Settings…", #selector(openPreferences), key: ",", symbol: "gearshape")
         add(menu, "About FreshLock", #selector(openAbout), symbol: "info.circle")
         menu.addItem(.separator())
+        add(menu, "Check for Updates…", #selector(checkForUpdates), symbol: "arrow.triangle.2.circlepath")
         add(menu, "Quit FreshLock", #selector(quit), key: "q", symbol: "power")
     }
 
@@ -358,6 +359,10 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     @objc private func openAbout() {
         WindowManager.shared.showAbout()
+    }
+
+    @objc private func checkForUpdates() {
+        AppDelegate.updates?.checkForUpdates(nil)
     }
 
     /// Routes through `NSApp.terminate`, which hits AppDelegate's
