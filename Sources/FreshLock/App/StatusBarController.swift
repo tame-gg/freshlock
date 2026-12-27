@@ -26,6 +26,15 @@ import FreshLockEngine
 final class StatusBarController: NSObject, NSMenuDelegate {
     private let environment: AppEnvironment
     private var statusItem: NSStatusItem?
+    private static let menuMark: NSImage? = {
+        guard let url = Bundle.main.url(forResource: "FreshLockTemplate", withExtension: "png"),
+              let image = NSImage(contentsOf: url) else { return nil }
+        image.size = NSSize(width: 18, height: 18)
+        image.isTemplate = true
+        image.accessibilityDescription = "FreshLock"
+        return image
+    }()
+
     private var cancellables = Set<AnyCancellable>()
     /// Menu-sized app icons keyed by path + running state. Finder icon lookups
     /// are disk-backed, and the menu is rebuilt on every open.
@@ -47,6 +56,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         // The glyph reports whether anything is currently unlocked, so the state
         // is legible without opening the menu.
         environment.unlockStore.$grants
+            .combineLatest(environment.configurationStore.$configuration)
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.updateButtonGlyph() }
             .store(in: &cancellables)
@@ -81,16 +91,27 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         }
     }
 
-    /// Closed shield when everything is locked, open shield while a grant is
+    /// Fingerprint when everything is locked, open lock while a grant is
     /// live. Template images, so the menu bar tints them itself.
     private func updateButtonGlyph() {
         guard let button = statusItem?.button else { return }
-        let anyUnlocked = !environment.unlockStore.unlockedBundleIDs.isEmpty
+        let enabled = environment.configurationStore.configuration.enabledProtectedApps
+        let anyUnlocked = !environment.unlockStore.unlockedBundleIDs.isDisjoint(with: enabled.map(\.id))
+        if environment.configurationStore.loadError != nil {
+            button.image = NSImage(
+                systemSymbolName: "exclamationmark.triangle",
+                accessibilityDescription: "Check FreshLock"
+            )
+            button.toolTip = "FreshLock couldn’t load your rules"
+            return
+        }
         let symbol = anyUnlocked ? "lock.open.trianglebadge.exclamationmark" : "lock.shield.fill"
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "FreshLock")
         image?.isTemplate = true
-        button.image = image
-        button.toolTip = anyUnlocked ? "FreshLock — some apps are unlocked" : "FreshLock — all apps locked"
+        button.image = anyUnlocked ? image : (Self.menuMark ?? image)
+        button.toolTip = enabled.isEmpty ? "FreshLock — choose apps to protect" : (
+            anyUnlocked ? "FreshLock — some apps are unlocked" : "FreshLock — all protected apps locked"
+        )
     }
 
     // MARK: - Menu
@@ -100,29 +121,34 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
         let apps = environment.configurationStore.configuration.enabledProtectedApps
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        let unlockedIDs = environment.unlockStore.unlockedBundleIDs
+        let unlockedIDs = environment.unlockStore.unlockedBundleIDs.intersection(apps.map(\.id))
 
         menu.addItem(headerItem(protected: apps.count, unlocked: unlockedIDs.count))
         menu.addItem(.separator())
 
-        if apps.isEmpty {
+        if environment.configurationStore.loadError != nil {
+            add(menu, "Review Configuration…", #selector(openMain), symbol: "exclamationmark.triangle")
+        } else if apps.isEmpty {
             menu.addItem(disabledItem("Nothing is protected yet"))
-            add(menu, "Choose Apps to Protect…", #selector(openMain), symbol: "square.grid.2x2")
+            add(menu, "Choose Apps to Protect…", #selector(chooseApps), symbol: "square.grid.2x2")
         } else {
             for app in apps.prefix(Self.maxListedApps) {
                 menu.addItem(appItem(for: app, isUnlocked: unlockedIDs.contains(app.bundleIdentifier)))
             }
             if apps.count > Self.maxListedApps {
                 let remaining = apps.count - Self.maxListedApps
-                add(menu, "\(remaining) More in FreshLock…", #selector(openMain), symbol: "ellipsis")
+                add(menu, "\(remaining) More in FreshLock…", #selector(openProtected), symbol: "ellipsis")
             }
         }
         menu.addItem(.separator())
 
         let lockAll = add(menu, "Lock All", #selector(lockAll), symbol: "lock.fill")
         lockAll.isEnabled = !unlockedIDs.isEmpty
+        let canUnlock = apps.contains { Self.newestRunningInstance(of: $0.id) != nil }
         add(menu, "Unlock Until Sleep", #selector(unlockUntilSleep), symbol: "lock.open.fill")
+            .isEnabled = canUnlock
         add(menu, "Unlock Until Logout", #selector(unlockUntilLogout), symbol: "lock.open.rotation")
+            .isEnabled = canUnlock
         menu.addItem(.separator())
 
         add(menu, "Open FreshLock…", #selector(openMain), symbol: "macwindow")
@@ -231,24 +257,28 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     // MARK: - Actions
 
     /// Clicking a protected app locks it when it holds a live unlock, and opens
-    /// it otherwise. Locking here only revokes the grant; the engine's own
-    /// liveness pass puts the overlay back if that app is in front.
+    /// it otherwise. Re-cover a frontmost app immediately.
     @objc private func protectedAppAction(_ sender: NSMenuItem) {
         guard let bundleID = sender.representedObject as? String else { return }
         if environment.unlockStore.unlockedBundleIDs.contains(bundleID) {
-            environment.unlockStore.lock(bundleID)
+            if let engine = environment.engine {
+                engine.lockNow(bundleID)
+            } else {
+                environment.unlockStore.lock(bundleID)
+            }
             return
         }
         if let running = Self.newestRunningInstance(of: bundleID) {
             running.activate()
             return
         }
-        guard
-            let app = environment.configurationStore.configuration.protectedApp(for: bundleID),
-            FileManager.default.fileExists(atPath: app.path)
-        else { return }
+        // Resolve by identity. A backup may refer to another Mac or an obsolete path.
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            openProtected()
+            return
+        }
         NSWorkspace.shared.openApplication(
-            at: URL(fileURLWithPath: app.path),
+            at: url,
             configuration: NSWorkspace.OpenConfiguration()
         )
     }
@@ -304,6 +334,18 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             .runningApplications(withBundleIdentifier: bundleID)
             .filter { !$0.isTerminated }
             .max { ($0.launchDate ?? .distantPast) < ($1.launchDate ?? .distantPast) }
+    }
+
+    @objc private func chooseApps() {
+        environment.protectionViewModel.sidebarSelection = .all
+        environment.protectionViewModel.searchText = ""
+        openMain()
+    }
+
+    @objc private func openProtected() {
+        environment.protectionViewModel.sidebarSelection = .protected
+        environment.protectionViewModel.searchText = ""
+        openMain()
     }
 
     @objc private func openMain() {

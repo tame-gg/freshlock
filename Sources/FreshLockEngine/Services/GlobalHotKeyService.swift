@@ -25,7 +25,7 @@ private struct HotKeyEntry {
 @MainActor
 public final class GlobalHotKeyService {
     /// Shared instance so the nonisolated C callback has a stable route home.
-    static let shared = GlobalHotKeyService()
+    public static let shared = GlobalHotKeyService()
 
     private var entries: [UInt32: HotKeyEntry] = [:]
     private var nextID: UInt32 = 1
@@ -33,7 +33,7 @@ public final class GlobalHotKeyService {
     /// FourCC signature identifying our hot keys.
     private let signature: OSType = 0x414C_4B48 // 'ALKH'
 
-    public init() {}
+    private init() {}
 
     /// Install the single application-level Carbon event handler (idempotent).
     private func installEventHandlerIfNeeded() {
@@ -58,15 +58,17 @@ public final class GlobalHotKeyService {
             )
             guard status == noErr else { return status }
             let id = hkID.id
-            MainActor.assumeIsolated {
-                GlobalHotKeyService.shared.dispatch(id: id)
+            let signature = hkID.signature
+            return MainActor.assumeIsolated {
+                GlobalHotKeyService.shared.dispatch(id: id, signature: signature) ? noErr : OSStatus(eventNotHandledErr)
             }
-            return noErr
         }, 1, &spec, nil, &eventHandler)
     }
 
-    private func dispatch(id: UInt32) {
-        entries[id]?.handler()
+    func dispatch(id: UInt32, signature: OSType) -> Bool {
+        guard signature == self.signature, let entry = entries[id] else { return false }
+        entry.handler()
+        return true
     }
 
     /// Register a shortcut. Returns an opaque id, or `nil` if registration

@@ -32,17 +32,7 @@ struct AppBrandIcon: View {
         .accessibilityHidden(true)
     }
 
-    /// Prefer the running app's icon; otherwise try the packaged icns next to the binary.
-    private static var resolvedIcon: NSImage? {
-        if let icon = NSApp.applicationIconImage, icon.size.width > 32 {
-            // Filter out the generic AppKit placeholder when possible by checking representation count.
-            return icon
-        }
-        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
-           let icon = NSImage(contentsOf: url)
-        {
-            return icon
-        }
-        return NSApp.applicationIconImage
-    }
+    /// A bare SwiftPM executable has a generic system icon.
+    private static let resolvedIcon = Bundle.main.url(forResource: "AppIcon", withExtension: "icns")
+        .flatMap { NSImage(contentsOf: $0) }
 }

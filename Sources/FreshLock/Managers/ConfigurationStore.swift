@@ -1,61 +1,69 @@
-//
-//  ConfigurationStore.swift
-//  FreshLock
-//
-//  The single in-memory source of truth for the FreshLock `Configuration` in the
-//  GUI process. Both the protection list and the preferences screen read and
-//  mutate *this* object, so edits never clobber one another (previously each
-//  view model held its own copy and the last save won). Every mutation persists
-//  atomically through the injected `SettingsServiceProtocol`.
-//
-
 import Foundation
 import FreshLockCore
 
+/// Only publish committed values. The helper reads the same document from disk.
 @MainActor
 final class ConfigurationStore: ObservableObject {
-    /// The live configuration. Views observe this; mutate only via `update`.
     @Published private(set) var configuration: Configuration
-
+    @Published private(set) var loadError: String?
+    @Published var saveError: String?
     private let settingsService: SettingsServiceProtocol
 
     init(settingsService: SettingsServiceProtocol) {
         self.settingsService = settingsService
-        configuration = (try? settingsService.load()) ?? .empty
+        do {
+            configuration = try settingsService.load()
+        } catch {
+            configuration = .empty
+            loadError = error.localizedDescription
+        }
     }
 
-    /// Apply an in-place change and persist. All mutations funnel through here.
-    func update(_ mutate: (inout Configuration) -> Void) {
-        mutate(&configuration)
-        persist()
+    func retryLoad() {
+        do {
+            configuration = try settingsService.load()
+            loadError = nil
+        } catch {
+            loadError = error.localizedDescription
+        }
     }
 
-    /// Replace the entire configuration (used by import) and persist.
-    func replace(with newValue: Configuration) {
-        configuration = newValue
-        persist()
+    @discardableResult
+    func update(_ mutate: (inout Configuration) -> Void) -> Bool {
+        // Never overwrite an unreadable or newer document with defaults.
+        guard loadError == nil else { return false }
+        var next = configuration
+        mutate(&next)
+        guard next != configuration else { return true }
+        do {
+            try commit(next)
+            return true
+        } catch {
+            saveError = error.localizedDescription
+            Log.settings.error("Failed to save configuration: \(error.localizedDescription)")
+            return false
+        }
     }
 
-    // MARK: - Import / export
-
-    /// Serialise the current configuration to a file URL.
     func export(to url: URL) throws {
+        if loadError != nil {
+            throw CocoaError(.fileReadCorruptFile)
+        }
         try configuration.encoded().write(to: url, options: [.atomic])
     }
 
-    /// Load and adopt a configuration document from disk.
     func importConfiguration(from url: URL) throws {
-        let data = try Data(contentsOf: url)
-        try replace(with: Configuration.decoded(from: data))
+        try commit(Configuration.decoded(from: Data(contentsOf: url)))
     }
 
-    // MARK: - Persistence
-
-    private func persist() {
-        do {
-            try settingsService.save(configuration)
-        } catch {
-            Log.settings.error("Failed to persist configuration: \(error.localizedDescription)")
+    private func commit(_ next: Configuration) throws {
+        try settingsService.save(next)
+        configuration = next
+        if loadError != nil {
+            loadError = nil
+        }
+        if saveError != nil {
+            saveError = nil
         }
     }
 }

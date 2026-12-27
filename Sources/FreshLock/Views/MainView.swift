@@ -1,315 +1,228 @@
-//
-//  MainView.swift
-//  FreshLock
-//
-//  Main window: BetterDisplay-style sidebar + detail. Filters live in a
-//  translucent sidebar; the catalogue is an inset grouped list with quiet
-//  hierarchy - no loud segmented tabs or per-row card chrome. Settings is a
-//  sibling sidebar item that fills the same detail pane.
-//
-
 import FreshLockCore
 import SwiftUI
 
 struct MainView: View {
     @ObservedObject var viewModel: ProtectionViewModel
     @ObservedObject var settingsViewModel: SettingsViewModel
-
-    private var preferGlass: Bool {
-        viewModel.configuration.settings.preferLiquidGlass
-    }
-
-    private var settingsPane: SettingsPane? {
-        viewModel.sidebarSelection.settingsPane
-    }
+    @AppStorage("library.grid") private var grid = true
+    @FocusState private var searching: Bool
 
     var body: some View {
-        NavigationSplitView {
-            sidebar
-        } detail: {
-            detail
-        }
-        .navigationSplitViewStyle(.balanced)
-        .tint(Theme.accent)
-        .environment(\.preferLiquidGlass, preferGlass)
-        .frame(minWidth: 720, minHeight: 520)
-        .task { await viewModel.refreshInstalledApps() }
-        .onAppear {
-            Task { await viewModel.refreshInstalledApps() }
-        }
-    }
-
-    // MARK: Sidebar
-
-    private var sidebar: some View {
-        // Rows draw their own selection rather than using `List(selection:)`.
-        // AppKit's sidebar highlight is a saturated accent pill, which fights
-        // the tinted wells; a quiet neutral one lets the wells carry the colour.
-        List {
-            Section {
-                ForEach(SidebarItem.primaryCases, id: \.self) { item in
-                    sidebarRow(item, symbol: item.symbolName, title: item.title)
-                }
-            } header: {
-                sidebarSectionHeader("Library")
-            }
-            Section {
-                ForEach(SettingsPane.allCases) { pane in
-                    sidebarRow(.settings(pane), symbol: pane.symbolName, title: pane.title)
-                }
-            } header: {
-                sidebarSectionHeader("Settings")
-            }
-        }
-        .listStyle(.sidebar)
-        .navigationSplitViewColumnWidth(
-            min: 168,
-            ideal: Theme.sidebarWidth,
-            max: 260
-        )
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            sidebarFooter
-        }
-    }
-
-    private func sidebarRow(_ item: SidebarItem, symbol: String, title: String) -> some View {
-        let isSelected = viewModel.sidebarSelection == item
-        return Button {
-            viewModel.sidebarSelection = item
-        } label: {
-            HStack(spacing: 10) {
-                IconWell(symbol: symbol)
-                Text(title)
-                    .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(.primary)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isSelected ? Theme.sidebarSelection : Color.clear)
+        let library = viewModel.library
+        HStack(spacing: 0) {
+            LibrarySidebar(
+                selection: $viewModel.sidebarSelection,
+                library: library,
+                policy: viewModel.defaultRelockPolicy
             )
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            if let error = viewModel.store.loadError, viewModel.sidebarSelection != .settings(.backup) {
+                ContentUnavailableView {
+                    Label("Can’t load protection rules", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(error)
+                } actions: {
+                    Button("Retry") { viewModel.store.retryLoad() }
+                    Button("Restore Backup…") { viewModel.sidebarSelection = .settings(.backup) }
+                }
+            } else if let pane = viewModel.sidebarSelection.settingsPane {
+                VStack(spacing: 0) {
+                    PageHeader(symbol: pane.symbolName, title: pane.title, subtitle: pane.summary)
+                    PreferencesView(viewModel: settingsViewModel, pane: pane)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .id(pane)
+            } else {
+                catalogue(library)
+            }
         }
-        .buttonStyle(.plain)
-        .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
-        .listRowSeparator(.hidden)
-        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .frame(minWidth: 760, minHeight: 530)
+        .background(Theme.windowBackground)
+        .tint(Theme.accent)
+        .environment(\.preferLiquidGlass, viewModel.configuration.settings.preferLiquidGlass)
+        .onChange(of: viewModel.sidebarSelection) {
+            viewModel.searchText = ""
+            viewModel.optionsPresentedFor = nil
+        }
+        .alert("Changes couldn’t be saved", isPresented: Binding(
+            get: { viewModel.store.saveError != nil },
+            set: {
+                if !$0 {
+                    viewModel.store.saveError = nil
+                }
+            }
+        )) {} message: {
+            Text(viewModel.store.saveError ?? "")
+        }
     }
 
-    private func sidebarSectionHeader(_ title: String) -> some View {
-        Text(title)
-            .font(.system(size: 12, weight: .bold))
-            .foregroundStyle(.primary)
-            .textCase(nil)
-            .padding(.top, 8)
-            .padding(.bottom, 2)
-    }
-
-    private var sidebarFooter: some View {
-        VStack(spacing: 0) {
-            Divider()
+    private func catalogue(_ library: AppLibrary) -> some View {
+        let apps = library.apps(for: viewModel.sidebarSelection, search: viewModel.searchText)
+        return VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Text(viewModel.sidebarSelection.title)
+                    .font(.system(size: 26, weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                Spacer(minLength: 0)
+                search
+                Picker("Layout", selection: $grid) {
+                    Image(systemName: "square.grid.2x2").accessibilityLabel("Grid").tag(true)
+                    Image(systemName: "list.bullet").accessibilityLabel("List").tag(false)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+            }
+            .padding(.top, 14)
+            .padding(.horizontal, 26)
             HStack(spacing: 8) {
-                AppBrandIcon(size: 18)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("FreshLock")
-                        .font(.caption.weight(.semibold))
-                    Text("\(viewModel.protectedCount) protected")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
+                categoryMenu
+                Spacer()
+                Text(apps.count == 1 ? "1 app" : "\(apps.count) apps")
+                    .monospacedDigit()
+                Button {
+                    Task { await viewModel.refreshInstalledApps() }
+                } label: {
+                    if viewModel.isLoadingCatalogue {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                    }
                 }
-                Spacer(minLength: 4)
+                .buttonStyle(.plain)
+                .disabled(viewModel.isLoadingCatalogue)
+                .keyboardShortcut("r")
+                .help("Rescan applications (⌘R)")
+                .accessibilityLabel("Rescan applications")
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-        }
-        .background(.bar)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(viewModel.protectedCount) apps protected")
-    }
-
-    // MARK: Detail
-
-    @ViewBuilder
-    private var detail: some View {
-        if let settingsPane {
-            settingsDetail(settingsPane)
-        } else {
-            catalogueDetail
-        }
-    }
-
-    private func settingsDetail(_ pane: SettingsPane) -> some View {
-        PreferencesView(viewModel: settingsViewModel, pane: pane)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Theme.windowBackground)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                PageHeader(symbol: pane.symbolName, title: pane.title, subtitle: pane.summary)
-            }
-            .navigationTitle(pane.title)
-            .toolbar {
-                // A settings page has no toolbar controls of its own, but the
-                // window still needs a toolbar: without one AppKit centres the
-                // window title and drops the titlebar separator, so Settings
-                // looked unlike every library page.
-                ToolbarItem(placement: .primaryAction) {
-                    Color.clear.frame(width: 0, height: 0)
-                }
-            }
-    }
-
-    private var catalogueDetail: some View {
-        Group {
-            if viewModel.isLoadingCatalogue, viewModel.installedApps.isEmpty {
-                ProgressView("Scanning applications…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if viewModel.visibleApps.isEmpty {
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 26)
+            .padding(.top, 16)
+            .padding(.bottom, 12)
+            if viewModel.isLoadingCatalogue, library.installed.isEmpty {
+                ProgressView("Scanning applications…").frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if apps.isEmpty {
                 emptyState
             } else {
-                appList
+                collection(apps, library: library)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.windowBackground)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            PageHeader(
-                symbol: viewModel.sidebarSelection.symbolName,
-                title: viewModel.sidebarSelection.title,
-                subtitle: librarySubtitle
-            )
-        }
-        .navigationTitle(viewModel.sidebarSelection.title)
-        .searchable(
-            text: $viewModel.searchText,
-            placement: .toolbar,
-            prompt: "Search apps"
-        )
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Text("\(viewModel.visibleApps.count)")
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel("\(viewModel.visibleApps.count) apps shown")
-            }
-        }
     }
 
-    private var appList: some View {
-        List {
-            ForEach(viewModel.visibleApps) { app in
-                AppRowView(viewModel: viewModel, app: app)
+    private var search: some View {
+        HStack(spacing: 7) {
+            Button { searching = true } label: { Image(systemName: "magnifyingglass") }
+                .keyboardShortcut("f")
+                .accessibilityLabel("Find apps")
+            TextField("Search apps", text: $viewModel.searchText)
+                .textFieldStyle(.plain)
+                .foregroundStyle(.primary)
+                .focused($searching)
+                .onExitCommand { viewModel.searchText = ""; searching = false }
+            if !viewModel.searchText.isEmpty {
+                Button { viewModel.searchText = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    .accessibilityLabel("Clear search")
             }
         }
-        .listStyle(.inset)
-        .scrollContentBackground(.hidden)
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 12)
+        .frame(width: 190, height: 32)
+        .freshLockGlass(enabled: viewModel.configuration.settings.preferLiquidGlass, in: Capsule())
+        .overlay(Capsule().strokeBorder(searching ? Theme.accent : Theme.cardStroke).allowsHitTesting(false))
     }
 
-    /// Line under the page title. The header already names the filter, so this
-    /// says how much is in it rather than repeating the title.
-    private var librarySubtitle: String {
-        if !viewModel.searchText.isEmpty {
-            let count = viewModel.visibleApps.count
-            return count == 1 ? "1 result for \"\(viewModel.searchText)\""
-                : "\(count) results for \"\(viewModel.searchText)\""
+    private var categoryTitle: String {
+        if case let .category(category) = viewModel.sidebarSelection {
+            return category.displayName
         }
+        return "All Categories"
+    }
+
+    @ViewBuilder private var categoryMenu: some View {
         switch viewModel.sidebarSelection {
-        case .all:
-            return "Every app installed on this Mac."
+        case .all, .category:
+            Menu {
+                Picker("Category", selection: $viewModel.sidebarSelection) {
+                    Text("All Categories").tag(SidebarItem.all)
+                    ForEach(AppCategory.allCases, id: \.self) { category in
+                        Label(category.displayName, systemImage: category.symbolName)
+                            .tag(SidebarItem.category(category))
+                    }
+                }
+            } label: {
+                Label(
+                    categoryTitle,
+                    systemImage: "line.3.horizontal.decrease.circle"
+                )
+            }
+            .menuStyle(.borderlessButton).fixedSize()
         case .protected:
-            let count = viewModel.protectedCount
-            return count == 1 ? "1 app asks for Touch ID before it opens."
-                : "\(count) apps ask for Touch ID before they open."
-        case .favorites:
-            return "Apps you starred for quick access."
-        case .settings, .category:
-            return ""
+            Text("Apps that require authentication")
+        default:
+            Text("Pinned to the top of All Apps")
         }
+    }
+
+    private func collection(_ apps: [InstalledApp], library: AppLibrary) -> some View {
+        ScrollView {
+            LazyVGrid(
+                columns: [GridItem(grid ? .adaptive(minimum: 150) : .flexible(), spacing: 12)],
+                spacing: grid ? 12 : 6
+            ) {
+                ForEach(apps) { app in
+                    AppRowView(
+                        viewModel: viewModel,
+                        app: app,
+                        grid: grid,
+                        installed: library.installedIDs.contains(app.id)
+                    )
+                }
+            }
+            .padding(.horizontal, 26)
+            .padding(.vertical, 4)
+            .padding(.bottom, 22)
+        }
+        .id(viewModel.sidebarSelection)
     }
 
     private var emptyState: some View {
-        ContentUnavailableView {
-            Label(emptyTitle, systemImage: emptySymbol)
+        let filtering = !viewModel.searchText.isEmpty
+        let item = viewModel.sidebarSelection
+        let message = switch item {
+        case .protected: "Turn on Protect for an app in All Apps."
+        case .favorites: "Click the star on an app to pin it here."
+        case .category: "Use an app’s options to assign it to this category."
+        default: viewModel.catalogueError ?? "Try scanning again."
+        }
+        return ContentUnavailableView {
+            Label(
+                filtering ? "No matches" : "No apps here yet",
+                systemImage: filtering ? "magnifyingglass" : item.symbolName
+            )
         } description: {
-            Text(emptyDescription)
+            Text(filtering ? "Try an app name or bundle identifier." : message)
         } actions: {
-            if viewModel.isCatalogueEmpty {
-                Button("Scan Again") {
-                    Task { await viewModel.refreshInstalledApps() }
-                }
-                .buttonStyle(.borderedProminent)
-            } else if viewModel.isFilterEmpty {
-                Button("Show All Apps") {
-                    viewModel.searchText = ""
-                    viewModel.sidebarSelection = .all
-                }
+            if filtering {
+                Button("Clear Search") { viewModel.searchText = "" }
+            } else if item != .all {
+                Button("Show All Apps") { viewModel.sidebarSelection = .all }
+            } else {
+                Button("Scan Again") { Task { await viewModel.refreshInstalledApps() } }
             }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private var emptyTitle: String {
-        if viewModel.isCatalogueEmpty {
-            return "No Applications"
-        }
-        if !viewModel.searchText.isEmpty {
-            return "No Matches"
-        }
-        switch viewModel.sidebarSelection {
-        case .protected: return "Nothing Protected Yet"
-        case .favorites: return "No Favorites"
-        default: return "No Matches"
-        }
-    }
-
-    private var emptySymbol: String {
-        if viewModel.isCatalogueEmpty {
-            return "app.dashed"
-        }
-        if !viewModel.searchText.isEmpty {
-            return "magnifyingglass"
-        }
-        switch viewModel.sidebarSelection {
-        case .protected: return "lock.open"
-        case .favorites: return "star"
-        default: return "magnifyingglass"
-        }
-    }
-
-    private var emptyDescription: String {
-        if viewModel.isCatalogueEmpty {
-            return viewModel.catalogueError ?? "Check /Applications and try again."
-        }
-        if !viewModel.searchText.isEmpty {
-            return "Try a different search or clear the filter."
-        }
-        switch viewModel.sidebarSelection {
-        case .protected:
-            return "Flip the switch on any app in All to protect it behind Touch ID."
-        case .favorites:
-            return "Star apps you use often so they float to the top of All."
-        default:
-            return "Try clearing search or switching to All."
         }
     }
 }
 
-// MARK: - SidebarItem presentation
-
 extension SidebarItem {
-    /// Primary filter rows shown in the main sidebar (above Settings).
-    static var primaryCases: [SidebarItem] {
-        [.all, .protected, .favorites]
-    }
-
     var title: String {
         switch self {
-        case .all: "All"
+        case .all: "All Apps"
         case .protected: "Protected"
         case .favorites: "Favorites"
         case let .settings(pane): pane.title
-        case let .category(category): category.displayName
+        case .category: "All Apps"
         }
     }
 

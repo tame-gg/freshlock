@@ -15,7 +15,7 @@ import SwiftUI
 
 /// Tracks and presents onboarding. One instance is owned by the `AppDelegate`.
 @MainActor
-final class OnboardingPresenter {
+final class OnboardingPresenter: NSObject, NSWindowDelegate {
     /// Whether the user has completed (or skipped) onboarding before.
     private static let completedKey = "gg.tame.freshlock.hasCompletedOnboarding"
 
@@ -55,6 +55,7 @@ final class OnboardingPresenter {
         let viewModel = OnboardingViewModel(
             loginItem: loginItem,
             store: AppEnvironment.shared.configurationStore,
+            isReplay: isReplay,
             onFinish: { [weak self] in self?.complete() },
             onQuit: { [weak self] in
                 if isReplay {
@@ -71,6 +72,7 @@ final class OnboardingPresenter {
             .tint(Theme.accent)
         let hosting = NSHostingController(rootView: root)
         let window = NSWindow(contentViewController: hosting)
+        window.delegate = self
         window.title = "Welcome to FreshLock"
         // First-run: no close button so the Accessibility gate cannot be skipped by
         // dismissing the window. Replay (already completed) remains closable.
@@ -82,8 +84,8 @@ final class OnboardingPresenter {
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.isMovableByWindowBackground = true
-        window.setContentSize(NSSize(width: 580, height: 600))
-        window.minSize = NSSize(width: 540, height: 500)
+        window.setContentSize(NSSize(width: 600, height: 580))
+        window.contentMinSize = NSSize(width: 500, height: 440)
         window.isReleasedWhenClosed = false
         // Onboarding must survive the user tabbing to System Settings to grant
         // Accessibility. `hidesOnDeactivate` would order the setup window out the
@@ -97,6 +99,12 @@ final class OnboardingPresenter {
         windowController = controller
         controller.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// The replay window also closes via its title bar and ⌘W. Drop the old
+    /// hosting controller so the next replay starts with current settings.
+    func windowWillClose(_: Notification) {
+        windowController = nil
     }
 
     private func dismiss() {

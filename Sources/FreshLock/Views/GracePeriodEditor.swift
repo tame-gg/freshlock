@@ -2,192 +2,115 @@
 //  GracePeriodEditor.swift
 //  FreshLock
 //
-//  Shared grace-period picker for Preferences and onboarding. Presets map to
-//  fixed second counts; Custom converts a value + unit into `gracePeriodSeconds`.
-//
 
-import Combine
 import FreshLockCore
 import SwiftUI
 
-/// Picker selection: a named preset, or Custom with value + unit.
-enum GracePeriodChoice: Hashable {
-    case preset(GracePeriodPreset)
-    case custom
-}
-
-/// Holds Custom-mode drafting state so the view can avoid `@State` (CLT builds
-/// here sometimes fail to load SwiftUIMacros).
-@MainActor
-final class GracePeriodEditorModel: ObservableObject {
-    @Published var choice: GracePeriodChoice
-    @Published var customValue: Int
-    @Published var customUnit: GracePeriodUnit
-
-    init(seconds: Int) {
-        if let preset = GracePeriodPreset.matching(seconds) {
-            choice = .preset(preset)
-            let display = GracePeriodUnit.preferredDisplay(forSeconds: seconds)
-            customValue = display.value
-            customUnit = display.unit
-        } else {
-            choice = .custom
-            let display = GracePeriodUnit.preferredDisplay(forSeconds: seconds)
-            customValue = display.value
-            customUnit = display.unit
-        }
-    }
-
-    func syncFromSeconds(_ value: Int) {
-        if let preset = GracePeriodPreset.matching(value) {
-            // Don't yank the user out of Custom if they typed a preset-equal value.
-            if case .custom = choice {
-                return
-            }
-            choice = .preset(preset)
-            return
-        }
-        choice = .custom
-        let display = GracePeriodUnit.preferredDisplay(forSeconds: value)
-        customValue = display.value
-        customUnit = display.unit
-    }
-
-    /// Apply a preset or enter Custom, returning the seconds to persist.
-    func applyChoice(_ newChoice: GracePeriodChoice, currentSeconds: Int) -> Int {
-        switch newChoice {
-        case let .preset(preset):
-            choice = .preset(preset)
-            return preset.seconds
-        case .custom:
-            choice = .custom
-            let display = GracePeriodUnit.preferredDisplay(forSeconds: currentSeconds)
-            customValue = display.value
-            customUnit = display.unit
-            return customUnit.toSeconds(customValue)
-        }
-    }
-
-    func setCustomValue(_ newValue: Int) -> Int {
-        customValue = min(max(0, newValue), customUnit.maxValue)
-        choice = .custom
-        return customUnit.toSeconds(customValue)
-    }
-
-    func setCustomUnit(_ newUnit: GracePeriodUnit) -> Int {
-        let currentSeconds = customUnit.toSeconds(customValue)
-        customUnit = newUnit
-        let converted: Int = switch newUnit {
-        case .seconds: currentSeconds
-        case .minutes: currentSeconds / 60
-        case .hours: currentSeconds / 3600
-        }
-        customValue = min(max(0, converted), newUnit.maxValue)
-        choice = .custom
-        return newUnit.toSeconds(customValue)
-    }
-}
-
-/// Native Form / onboarding controls for `gracePeriodSeconds`.
+/// The binding owns the duration. Local state only tracks how the user is
+/// editing it, so crossing a preset while stepping won't dismiss Custom.
 struct GracePeriodEditor: View {
     @Binding var seconds: Int
-    /// When true, use a radio-group layout suited to the setup guide.
-    var radioStyle: Bool = false
+    var radioStyle = false
+    @State private var editingUnit: GracePeriodUnit?
 
-    @ObservedObject private var model: GracePeriodEditorModel
+    private enum Choice: Hashable {
+        case immediate
+        case preset(GracePeriodPreset)
+        case custom
+    }
 
-    init(seconds: Binding<Int>, radioStyle: Bool = false) {
-        _seconds = seconds
-        self.radioStyle = radioStyle
-        _model = ObservedObject(wrappedValue: GracePeriodEditorModel(seconds: seconds.wrappedValue))
+    private var choice: Binding<Choice> {
+        Binding(
+            get: {
+                if editingUnit != nil {
+                    return .custom
+                }
+                if seconds == 0 {
+                    return .immediate
+                }
+                return GracePeriodPreset.matching(seconds).map(Choice.preset) ?? .custom
+            },
+            set: { selection in
+                switch selection {
+                case .immediate:
+                    editingUnit = nil
+                    seconds = 0
+                case let .preset(preset):
+                    editingUnit = nil
+                    seconds = preset.seconds
+                case .custom:
+                    editingUnit = unit
+                }
+            }
+        )
+    }
+
+    private var unit: GracePeriodUnit {
+        if let editingUnit, seconds.isMultiple(of: editingUnit.toSeconds(1)) {
+            return editingUnit
+        }
+        return GracePeriodUnit.preferredDisplay(forSeconds: seconds).unit
+    }
+
+    private var quantity: Binding<Int> {
+        Binding(
+            get: { seconds / unit.toSeconds(1) },
+            set: { value in
+                let selected = unit
+                editingUnit = selected
+                seconds = selected.toSeconds(min(max(0, value), selected.maxValue))
+            }
+        )
+    }
+
+    private var selectedUnit: Binding<GracePeriodUnit> {
+        Binding(
+            get: { unit },
+            set: { newUnit in
+                // Change the unit of the entered quantity. Rounding e.g. 15
+                // seconds down to zero minutes would silently disable grace.
+                let amount = min(quantity.wrappedValue, newUnit.maxValue)
+                editingUnit = newUnit
+                seconds = newUnit.toSeconds(amount)
+            }
+        )
     }
 
     var body: some View {
-        Group {
+        VStack(alignment: radioStyle ? .leading : .trailing, spacing: 10) {
             if radioStyle {
-                radioBody
+                picker.pickerStyle(.radioGroup)
             } else {
-                formBody
+                picker.pickerStyle(.menu)
             }
-        }
-        .onChange(of: seconds) { _, newValue in
-            model.syncFromSeconds(newValue)
+            if choice.wrappedValue == .custom {
+                HStack(spacing: 6) {
+                    TextField("Duration", value: quantity, format: .number.grouping(.never))
+                        .multilineTextAlignment(.trailing)
+                        .frame(width: 58)
+                    Stepper("Duration", value: quantity, in: 0 ... unit.maxValue)
+                        .labelsHidden()
+                    Picker("Unit", selection: selectedUnit) {
+                        ForEach(GracePeriodUnit.allCases, id: \.self) { unit in
+                            Text(unit.displayName).tag(unit)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+            }
         }
     }
 
-    // MARK: Form (Preferences)
-
-    @ViewBuilder
-    private var formBody: some View {
-        Picker("Grace period after unlock", selection: choiceBinding) {
+    private var picker: some View {
+        Picker("Grace period after unlock", selection: choice) {
+            Text("No delay").tag(Choice.immediate)
             ForEach(GracePeriodPreset.allCases, id: \.self) { preset in
-                Text(preset.displayName).tag(GracePeriodChoice.preset(preset))
+                Text(preset.displayName).tag(Choice.preset(preset))
             }
-            Text("Custom").tag(GracePeriodChoice.custom)
+            Text("Custom").tag(Choice.custom)
         }
-        if model.choice == .custom {
-            customControls
-        }
-    }
-
-    // MARK: Radio (Onboarding)
-
-    private var radioBody: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Picker("Grace period after unlock", selection: choiceBinding) {
-                ForEach(GracePeriodPreset.allCases, id: \.self) { preset in
-                    Text(preset.displayName).tag(GracePeriodChoice.preset(preset))
-                }
-                Text("Custom").tag(GracePeriodChoice.custom)
-            }
-            .pickerStyle(.radioGroup)
-            .labelsHidden()
-
-            if model.choice == .custom {
-                customControls
-            }
-        }
-    }
-
-    private var customControls: some View {
-        HStack(spacing: 10) {
-            Stepper(
-                "\(model.customValue)",
-                value: customValueBinding,
-                in: 0 ... model.customUnit.maxValue
-            )
-            .frame(maxWidth: 160, alignment: .leading)
-
-            Picker("Unit", selection: customUnitBinding) {
-                ForEach(GracePeriodUnit.allCases, id: \.self) { unit in
-                    Text(unit.displayName).tag(unit)
-                }
-            }
-            .labelsHidden()
-            .frame(maxWidth: 140)
-        }
-    }
-
-    // MARK: Bindings
-
-    private var choiceBinding: Binding<GracePeriodChoice> {
-        Binding(
-            get: { model.choice },
-            set: { seconds = model.applyChoice($0, currentSeconds: seconds) }
-        )
-    }
-
-    private var customValueBinding: Binding<Int> {
-        Binding(
-            get: { model.customValue },
-            set: { seconds = model.setCustomValue($0) }
-        )
-    }
-
-    private var customUnitBinding: Binding<GracePeriodUnit> {
-        Binding(
-            get: { model.customUnit },
-            set: { seconds = model.setCustomUnit($0) }
-        )
+        .labelsHidden()
+        .fixedSize()
     }
 }

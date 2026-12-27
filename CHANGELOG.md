@@ -4,6 +4,24 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres
 to [Semantic Versioning](https://semver.org/).
 
+## [2.0]
+
+### Changed
+- Choose a grid or list in the app library. Search by name or bundle ID with
+  Command-F, rescan with Command-R, and assign categories in app options.
+- Updated setup, lock screens, settings, and menu bar controls. The new icon
+  combines a fingerprint with a padlock.
+- Reopening FreshLock brings back the main window. Switching apps leaves it open.
+
+### Fixed
+- Prevented stale authentication results and delayed quit actions from
+  affecting a replacement process. Re-locking a frontmost app from the menu
+  now restores its cover immediately.
+- Fixed global shortcut dispatch, duplicate shortcuts and repeated app scans.
+- Failed saves leave existing rules intact. Failed imports report errors.
+  An unreadable configuration can be retried or restored from a backup.
+- Added Finder to discovery and kept saved rules accessible for missing apps.
+
 ## [1.70]
 
 ### Fixed

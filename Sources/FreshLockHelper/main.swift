@@ -63,8 +63,7 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate {
             let engine = LockEngine(
                 authService: LocalAuthenticationService(),
                 unlockStore: UnlockStateStore(),
-                configProvider: { [settings] in (try? settings.load()) ?? .empty },
-                configFileURL: settings.storeURL
+                settingsService: settings
             )
             engine.start()
             self.engine = engine

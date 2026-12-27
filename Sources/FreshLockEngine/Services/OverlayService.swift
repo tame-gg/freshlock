@@ -36,6 +36,7 @@ struct OverlayRequest {
 
 @MainActor
 protocol OverlayServiceProtocol: AnyObject {
+    var pidByBundleID: [String: pid_t] { get }
     func isShowingOverlay(for bundleID: String) -> Bool
     /// True when at least one overlay panel is ordered in for this app.
     func isCovering(for bundleID: String) -> Bool
@@ -79,7 +80,7 @@ final class OverlayService: OverlayServiceProtocol {
     private static let unobservedBackstopInterval: TimeInterval = 0.5
 
     private var contentByBundleID: [String: LockOverlayView] = [:]
-    private var pidByBundleID: [String: pid_t] = [:]
+    private(set) var pidByBundleID: [String: pid_t] = [:]
     private var windowsByBundleID: [String: [NSWindow]] = [:]
     private var trackTimers: [String: Timer] = [:]
     private var settleDeadlines: [String: Date] = [:]
@@ -180,7 +181,7 @@ final class OverlayService: OverlayServiceProtocol {
 
     func waitUntilCovering(for bundleID: String, timeout: Duration) async -> Bool {
         let deadline = ContinuousClock.now + timeout
-        while ContinuousClock.now < deadline {
+        while !Task.isCancelled, ContinuousClock.now < deadline {
             if isCovering(for: bundleID) {
                 return true
             }
@@ -356,7 +357,7 @@ final class OverlayService: OverlayServiceProtocol {
             }
             // Our Touch ID sheet is up: hold the app covered behind it.
             if FreshLockIdentity.authUIBundleIDs.contains(id) {
-                return contentByBundleID[bundleID] != nil
+                return pinnedBundleIDs.contains(bundleID)
             }
         }
 

@@ -36,9 +36,8 @@ public struct AppDiscoveryService: AppDiscoveryServiceProtocol {
     private static func defaultSearchPaths(_ fm: FileManager) -> [URL] {
         var paths = [
             URL(fileURLWithPath: "/Applications"),
-            URL(fileURLWithPath: "/Applications/Utilities"),
             URL(fileURLWithPath: "/System/Applications"),
-            URL(fileURLWithPath: "/System/Applications/Utilities")
+            URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app")
         ]
         if let userApps = fm.urls(for: .applicationDirectory, in: .userDomainMask).first {
             paths.append(userApps)
@@ -50,7 +49,9 @@ public struct AppDiscoveryService: AppDiscoveryServiceProtocol {
         var byBundleID: [String: InstalledApp] = [:]
 
         for directory in searchPaths {
-            for entry in Self.appBundles(in: directory, fileManager: fileManager) {
+            let bundles = directory.pathExtension == "app"
+                ? [directory] : Self.appBundles(in: directory, fileManager: fileManager)
+            for entry in bundles {
                 guard let app = Self.makeInstalledApp(from: entry) else { continue }
                 // First writer wins; user /Applications is scanned before /System
                 // so user copies take precedence over duplicates.
@@ -100,7 +101,9 @@ public struct AppDiscoveryService: AppDiscoveryServiceProtocol {
             let data = try? Data(contentsOf: infoPlist),
             let plist = try? PropertyListSerialization.propertyList(from: data, format: nil),
             let dict = plist as? [String: Any],
-            let bundleID = dict["CFBundleIdentifier"] as? String
+            let bundleID = dict["CFBundleIdentifier"] as? String,
+            !bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            bundleID != "gg.tame.freshlock", bundleID != "gg.tame.freshlock.helper"
         else {
             return nil
         }

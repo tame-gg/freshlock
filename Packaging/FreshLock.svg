@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 100 100">
+  <title>FreshLock</title>
+  <defs>
+    <linearGradient id="tile" x1="0%" y1="0%" x2="70%" y2="100%">
+      <stop stop-color="#187574"/><stop offset=".55" stop-color="#073937"/><stop offset="1" stop-color="#031C23"/>
+    </linearGradient>
+  </defs>
+  <rect width="100" height="100" rx="23" fill="url(#tile)"/>
+  <g fill="none" stroke-linecap="round" stroke-width="6.5">
+    <path stroke="#EEFFFB" d="M31 45V37a19 19 0 0 1 38 0v8"/>
+    <path stroke="#4EF2BE" d="M50 58c0 10-2 18-6 24"/>
+    <path stroke="#7DFFDA" d="M34 78c4-6 6-12 6-20a10 10 0 0 1 20 0c0 9-1 16-4 23"/>
+    <path stroke="#B8FFEB" d="M24 71c4-4 6-8 6-13a20 20 0 0 1 40 0c0 7-1 13-3 18"/>
+  </g>
+</svg>

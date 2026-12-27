@@ -22,11 +22,13 @@ import SwiftUI
 final class SettingsViewModel: ObservableObject {
     /// Surfaced to the UI when registering the login item fails.
     @Published var loginItemError: String?
+    @Published private(set) var shortcutError: String?
     /// Last import/export status line for the Backup section.
     @Published var backupStatus: String?
     @Published var backupIsError = false
 
     let store: ConfigurationStore
+    lazy var systemExtensionRegistrar = SystemExtensionRegistrar()
     private let loginItem: LoginItemServiceProtocol
     private var cancellables = Set<AnyCancellable>()
 
@@ -76,6 +78,35 @@ final class SettingsViewModel: ObservableObject {
         )
     }
 
+    func shortcut(_ keyPath: WritableKeyPath<AppSettings, GlobalShortcut?>) -> Binding<GlobalShortcut?> {
+        let other: WritableKeyPath<AppSettings, GlobalShortcut?> = keyPath == \.lockAllShortcut
+            ? \.unlockAllShortcut : \.lockAllShortcut
+        return Binding(
+            get: { self.settings[keyPath: keyPath] },
+            set: { value in
+                if let value, value == self.settings[keyPath: other] {
+                    self.shortcutError = "Choose different shortcuts for Lock all and Unlock all."
+                    return
+                }
+                self.shortcutError = nil
+                self.store.update { $0.settings[keyPath: keyPath] = value }
+            }
+        )
+    }
+
+    /// Login Items can change in System Settings while this window is open.
+    func refreshLoginItem() {
+        let enabled = loginItem.isEnabled
+        if enabled, loginItemError != nil {
+            loginItemError = nil
+        }
+        if settings.launchAtLogin != enabled {
+            store.update { $0.settings.launchAtLogin = enabled }
+        } else {
+            objectWillChange.send()
+        }
+    }
+
     /// Launch-at-login is bound to the **real** login-item state, not the stored
     /// mirror, so it is completely independent of any other settings write.
     var launchAtLogin: Binding<Bool> {
@@ -85,7 +116,9 @@ final class SettingsViewModel: ObservableObject {
     private func setLaunchAtLogin(_ enabled: Bool) {
         do {
             try loginItem.setEnabled(enabled)
-            loginItemError = nil
+            loginItemError = enabled && !loginItem.isEnabled
+                ? "Check Login Items & Extensions in System Settings to allow FreshLock in the background."
+                : nil
         } catch {
             loginItemError = "Couldn't \(enabled ? "enable" : "disable") launch at login. " +
                 "Make sure FreshLock is in your Applications folder."
@@ -104,5 +137,6 @@ final class SettingsViewModel: ObservableObject {
 
     func importConfiguration(from url: URL) throws {
         try store.importConfiguration(from: url)
+        shortcutError = nil
     }
 }

@@ -41,8 +41,6 @@ final class ProtectionViewModel: ObservableObject {
     @Published private(set) var catalogueError: String?
     @Published var searchText: String = ""
     @Published var sidebarSelection: SidebarItem = .all
-    /// Bundle id of the app shown in the detail inspector, if any.
-    @Published var selectedAppID: String?
     /// Bundle id whose per-app options popover is open, if any.
     @Published var optionsPresentedFor: String?
 
@@ -70,6 +68,7 @@ final class ProtectionViewModel: ObservableObject {
 
     /// Refresh the installed-app catalogue off the main thread.
     func refreshInstalledApps() async {
+        guard !isLoadingCatalogue else { return }
         isLoadingCatalogue = true
         catalogueError = nil
         let service = discoveryService
@@ -81,72 +80,9 @@ final class ProtectionViewModel: ObservableObject {
         }
     }
 
-    /// True when the catalogue itself is empty (not merely filtered).
-    var isCatalogueEmpty: Bool {
-        installedApps.isEmpty && !isLoadingCatalogue
-    }
-
-    /// True when filters/search hide everything but apps were discovered.
-    var isFilterEmpty: Bool {
-        !installedApps.isEmpty && visibleApps.isEmpty
-    }
-
-    // MARK: Derived data
-
-    /// The apps to display for the current sidebar selection and search query.
-    var visibleApps: [InstalledApp] {
-        let base: [InstalledApp] = switch sidebarSelection {
-        case .all:
-            installedApps
-        case .protected:
-            installedApps.filter { isProtected($0.bundleIdentifier) }
-        case .favorites:
-            installedApps.filter { isFavorite($0.bundleIdentifier) }
-        case .settings:
-            []
-        case let .category(category):
-            installedApps.filter { protectedApp(for: $0.bundleIdentifier)?.category == category }
-        }
-
-        let filtered = searchText.isEmpty ? base : base.filter {
-            $0.name.localizedCaseInsensitiveContains(searchText)
-                || $0.bundleIdentifier.localizedCaseInsensitiveContains(searchText)
-        }
-
-        // Favorites float to the top, then alphabetical.
-        return filtered.sorted {
-            let lf = isFavorite($0.bundleIdentifier)
-            let rf = isFavorite($1.bundleIdentifier)
-            if lf != rf {
-                return lf
-            }
-            return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
-        }
-    }
-
-    /// The installed app currently selected for detailed editing.
-    var selectedApp: InstalledApp? {
-        guard let id = selectedAppID else { return nil }
-        return installedApps.first { $0.bundleIdentifier == id }
-    }
-
-    /// Number of apps with protection enabled (for the sidebar badge).
-    var protectedCount: Int {
-        configuration.enabledProtectedApps.count
-    }
-
-    /// Number of favourited apps (for the sidebar badge).
-    var favoritesCount: Int {
-        configuration.protectedApps.filter(\.isFavorite).count
-    }
-
-    /// Visible apps split into favorites and the rest, for sectioned display.
-    var favoriteVisibleApps: [InstalledApp] {
-        visibleApps.filter { isFavorite($0.bundleIdentifier) }
-    }
-
-    var nonFavoriteVisibleApps: [InstalledApp] {
-        visibleApps.filter { !isFavorite($0.bundleIdentifier) }
+    /// Keep saved rules editable even when an app has moved or a volume is offline.
+    var library: AppLibrary {
+        AppLibrary(installed: installedApps, rules: configuration.protectedApps)
     }
 
     // MARK: Lookups
@@ -170,8 +106,8 @@ final class ProtectionViewModel: ObservableObject {
 
     // MARK: Mutations
 
-    func toggleProtection(for app: InstalledApp) {
-        mutate(app) { $0.isEnabled.toggle() }
+    func setProtection(_ enabled: Bool, for app: InstalledApp) {
+        mutate(app) { $0.isEnabled = enabled }
     }
 
     func toggleFavorite(for app: InstalledApp) {
@@ -195,6 +131,8 @@ final class ProtectionViewModel: ObservableObject {
     private func mutate(_ app: InstalledApp, _ change: (inout ProtectedApp) -> Void) {
         store.update { config in
             var entry = config.protectedApp(for: app.bundleIdentifier) ?? ProtectedApp(from: app)
+            entry.path = app.path
+            entry.name = app.name
             change(&entry)
             config.protectedApps.removeAll { $0.bundleIdentifier == app.bundleIdentifier }
             if entry.isEnabled || entry.isFavorite || entry.category != .other

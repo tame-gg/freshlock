@@ -6,51 +6,57 @@
 import SwiftUI
 
 struct AboutView: View {
-    private static let projectURL = URL(string: "https://tame.gg/projects/freshlock")
-    private static let repositoryURL = URL(string: "https://github.com/tame-gg/freshlock")
+    var embedded = false
 
     private var version: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
     }
 
     var body: some View {
-        VStack(spacing: 12) {
-            AppBrandIcon(size: 72)
-            Text("FreshLock")
-                .font(.title.bold())
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            Text("Version \(version)")
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            Text("Protect any macOS app with Touch ID, Apple Watch, or your password.")
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity)
-            Text("Made with ❤️ by tame.gg | andrew & kyle.")
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity)
-            if let url = Self.projectURL {
-                Link("FreshLock Project", destination: url)
-                    .font(.callout)
+        VStack(spacing: 22) {
+            VStack(spacing: 8) {
+                AppBrandIcon(size: 96)
+                    .shadow(color: .black.opacity(0.12), radius: 12, y: 6)
+                Text("FreshLock")
+                    .font(.system(size: 26, weight: .bold))
+                Text("Version \(version)")
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(Theme.accent)
+                    .textSelection(.enabled)
+                Text("Protect your apps with Touch ID, Apple Watch, or your Mac password.")
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 310)
+                    .padding(.top, 8)
             }
-            if let url = Self.repositoryURL {
-                Link("FreshLock Github", destination: url)
-                    .font(.callout)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, 12)
+            SettingsCard {
+                projectLink("FreshLock website", symbol: "globe", url: "https://tame.gg/projects/freshlock")
+                CardDivider()
+                projectLink(
+                    "Source code on GitHub",
+                    symbol: "chevron.left.forwardslash.chevron.right",
+                    url: "https://github.com/tame-gg/freshlock"
+                )
             }
+            Text("Made by Andrew and Kyle at tame.gg")
+                .font(.callout)
+                .foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 28)
-        .padding(.top, 36)
-        .padding(.bottom, 28)
-        .frame(minWidth: 360, idealWidth: 400, maxWidth: 460)
-        .frame(minHeight: 280)
+        .padding(embedded ? 0 : 22)
+        .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder private func projectLink(_ title: LocalizedStringKey, symbol: String, url: String) -> some View {
+        if let destination = URL(string: url) {
+            Link(destination: destination) {
+                SettingsRow(symbol: symbol, title: title) {
+                    Image(systemName: "arrow.up.right")
+                        .foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
     }
 }

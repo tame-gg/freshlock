@@ -2,32 +2,26 @@
 //  AdvancedSettingsPage.swift
 //  FreshLock
 //
-//  Permissions, developer mode, and the Endpoint Security controls that only
-//  appear once developer mode is on.
-//
 
-import FreshLockCore
+import AppKit
 import FreshLockEngine
 import SwiftUI
 
 struct AdvancedSettingsPage: View {
     @ObservedObject var viewModel: SettingsViewModel
-    @StateObject private var systemExtensionRegistrar = SystemExtensionRegistrar()
+    @State private var trusted = AccessibilityPermission.isTrusted
 
     var body: some View {
-        SettingsSection(title: "Permissions") {
+        SettingsSection(title: "Permissions and setup") {
             SettingsCard {
                 SettingsRow(
                     symbol: "accessibility",
                     title: "Accessibility",
-                    subtitle: """
-                    Required for reliable locking. Enable FreshLock under \
-                    Privacy & Security > Accessibility.
-                    """
+                    subtitle: "Lets FreshLock follow protected windows as they open and move."
                 ) {
-                    if AccessibilityPermission.isTrusted {
+                    if trusted {
                         Label("Granted", systemImage: "checkmark.circle.fill")
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.callout.weight(.medium))
                             .foregroundStyle(Theme.protected)
                     } else {
                         Button("Open Settings…") {
@@ -36,45 +30,44 @@ struct AdvancedSettingsPage: View {
                         }
                     }
                 }
-                if !AccessibilityPermission.isTrusted {
+                if !trusted {
                     CardContinuation {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(
-                                """
-                                If a FreshLock toggle is already on, it may be a different build. \
-                                Remove old entries and enable:
-                                """
-                            )
-                            .font(.system(size: 11))
+                        DisclosureGroup("Already enabled?") {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Check that the entry in System Settings matches this copy of FreshLock.")
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Text(AccessibilityPermission.runningBundlePathDisplay)
+                                    .font(.system(.caption, design: .monospaced))
+                                    .textSelection(.enabled)
+                            }
                             .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            Text(AccessibilityPermission.runningBundlePathDisplay)
-                                .font(.system(size: 10, design: .monospaced))
-                                .textSelection(.enabled)
-                                .foregroundStyle(.secondary)
+                            .padding(.top, 4)
                         }
+                        .font(.callout)
                     }
-                }
-            }
-        }
-
-        SettingsSection(title: "Developer") {
-            SettingsCard {
-                SettingsRow(
-                    symbol: "hammer.fill",
-                    title: "Developer mode",
-                    subtitle: "Show the Endpoint Security enforcement controls."
-                ) {
-                    Toggle("", isOn: viewModel.binding(\.developerMode)).labelsHidden()
                 }
                 CardDivider()
                 SettingsActionRow(
                     symbol: "arrow.counterclockwise",
                     title: "Replay setup guide…",
-                    subtitle: "Walk through first-run permissions again."
+                    subtitle: "Review permissions, login options and locking."
                 ) {
                     NotificationCenter.default.post(name: OnboardingPresenter.replayNotification, object: nil)
                 }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            trusted = AccessibilityPermission.isTrusted
+        }
+
+        SettingsSection(title: "Developer") {
+            SettingsCard {
+                SettingsSwitch(
+                    symbol: "hammer",
+                    title: "Developer mode",
+                    subtitle: "Show controls for the Endpoint Security extension.",
+                    isOn: viewModel.binding(\.developerMode)
+                )
             }
         }
 
@@ -83,43 +76,48 @@ struct AdvancedSettingsPage: View {
         }
     }
 
+    /// Keep the registrar alive when navigating to another pane while macOS
+    /// is waiting for approval. A second request would overwrite the first.
     private var enforcementSection: some View {
-        SettingsSection(title: "Endpoint Security (Phase 1)") {
+        ExtensionSettings(registrar: viewModel.systemExtensionRegistrar)
+    }
+}
+
+private struct ExtensionSettings: View {
+    @ObservedObject var registrar: SystemExtensionRegistrar
+
+    private var pending: Bool {
+        registrar.status == .submitting || registrar.status == .needsUserApproval
+    }
+
+    var body: some View {
+        SettingsSection(title: "Endpoint Security") {
             SettingsCard {
-                SettingsRow(symbol: "shield.lefthalf.filled", title: "Extension embedded") {
-                    Text(systemExtensionRegistrar.isExtensionEmbedded ? "Yes" : "No")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                }
-                CardDivider()
-                SettingsRow(symbol: "checkmark.seal", title: "Registration") {
-                    Text(systemExtensionRegistrar.status.displayText)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(3)
-                        .multilineTextAlignment(.trailing)
-                }
-                CardDivider()
-                CardContinuation {
-                    HStack {
-                        Button("Activate system extension…") {
-                            systemExtensionRegistrar.activate()
+                if registrar.isExtensionEmbedded {
+                    SettingsRow(
+                        symbol: "checkmark.seal",
+                        title: "Extension registration",
+                        subtitle: "\(registrar.status.displayText)"
+                    )
+                    CardContinuation {
+                        HStack {
+                            Button("Activate…", action: registrar.activate)
+                            Button("Deactivate", action: registrar.deactivate)
                         }
-                        .disabled(systemExtensionRegistrar.status == .submitting)
-                        Button("Deactivate") {
-                            systemExtensionRegistrar.deactivate()
-                        }
-                        .disabled(systemExtensionRegistrar.status == .submitting)
+                        .disabled(pending)
                     }
-                    .padding(.top, 12)
+                } else {
+                    SettingsRow(
+                        symbol: "shield.lefthalf.filled",
+                        title: "Extension unavailable",
+                        subtitle: "This build of FreshLock does not include the system extension."
+                    )
                 }
             }
             SettingsFootnote(
                 text: """
-                System Extensions (Endpoint Security AUTH_EXEC) are the supported path for kernel-held launch \
-                denial; kexts are deprecated and not used. Build with EMBED_SYSTEM_EXTENSION=1 \
-                Scripts/build-app.sh, sign with host + ES entitlements, grant Full Disk Access, then activate. \
-                See docs/ENFORCEMENT.md.
+                Enforcement requires a signed build with EMBED_SYSTEM_EXTENSION=1, the Endpoint Security entitlement \
+                and Full Disk Access. See docs/ENFORCEMENT.md for setup.
                 """
             )
         }

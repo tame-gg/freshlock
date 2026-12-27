@@ -50,11 +50,21 @@ public final class EnforcePolicySync {
         unlockStore.$grants
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                self?.publish()
+                guard let self, started else { return }
+                publish()
             }
             .store(in: &cancellables)
         publishNow()
         log.info("Enforce policy sync started (writes allowlist/locked set for Phase 1)")
+    }
+
+    /// A helper handing off to the GUI must never overwrite the new host's state.
+    func stop() {
+        started = false
+        cancellables.removeAll()
+        publishQueued = false
+        publishedAllowed = nil
+        publishedLocked = nil
     }
 
     /// Push current locked set + unlock allowlist to disk.
@@ -66,7 +76,7 @@ public final class EnforcePolicySync {
         publishQueued = true
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated {
-                guard let self else { return }
+                guard let self, self.publishQueued else { return }
                 self.publishQueued = false
                 self.publishNow()
             }

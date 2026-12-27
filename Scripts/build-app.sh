@@ -100,6 +100,8 @@ if [[ -f "$ROOT/Packaging/AppIcon.icns" ]]; then
   cp "$ROOT/Packaging/AppIcon.icns" "$BUNDLE/Contents/Resources/AppIcon.icns"
 fi
 
+cp "$ROOT/Packaging/FreshLockTemplate.png" "$BUNDLE/Contents/Resources/"
+
 # --- Signing.
 #
 # Three tiers, in order of how well macOS remembers an Accessibility grant across

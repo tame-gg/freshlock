@@ -2,16 +2,9 @@
 //  PreferencesView.swift
 //  FreshLock
 //
-//  Embeddable Settings content: one page per `SettingsPane`, shown in the main
-//  window's detail pane. Pages are built from the grouped cards in SettingsKit
-//  rather than a `Form`, which buys roomier rows and lets a single control sit
-//  on its own island. Explanatory copy lives under the control it belongs to
-//  instead of as loose paragraphs in the scroll.
-//
 
 import AppKit
 import FreshLockCore
-import FreshLockEngine
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -19,70 +12,56 @@ struct PreferencesView: View {
     @ObservedObject var viewModel: SettingsViewModel
     var pane: SettingsPane = .general
 
-    private var preferGlass: Bool {
-        viewModel.settings.preferLiquidGlass
-    }
-
     var body: some View {
-        Group {
+        SettingsPageBody {
             switch pane {
-            case .about:
-                aboutPane
-            case .general:
-                SettingsPageBody { generalPage }
-            case .locking:
-                SettingsPageBody { lockingPage }
-            case .shortcuts:
-                SettingsPageBody { shortcutsPage }
-            case .backup:
-                SettingsPageBody { backupPage }
-            case .advanced:
-                SettingsPageBody { AdvancedSettingsPage(viewModel: viewModel) }
+            case .general: generalPage
+            case .locking: lockingPage
+            case .shortcuts: shortcutsPage
+            case .backup: backupPage
+            case .advanced: AdvancedSettingsPage(viewModel: viewModel)
+            case .about: AboutView(embedded: true)
             }
         }
         .tint(Theme.accent)
-        .environment(\.preferLiquidGlass, preferGlass)
+        .environment(\.preferLiquidGlass, viewModel.settings.preferLiquidGlass)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if pane == .general {
+                viewModel.refreshLoginItem()
+            }
+        }
     }
-
-    // MARK: General
 
     @ViewBuilder
     private var generalPage: some View {
-        SettingsSection(title: "Startup") {
+        SettingsSection(title: "Startup and menu bar") {
             SettingsCard {
-                SettingsRow(
+                SettingsSwitch(
                     symbol: "power",
                     title: "Launch at login",
-                    subtitle: "Start protecting apps as soon as you sign in."
-                ) {
-                    Toggle("", isOn: viewModel.launchAtLogin).labelsHidden()
-                }
+                    subtitle: "Start protecting apps when you sign in.",
+                    isOn: viewModel.launchAtLogin
+                )
+                CardDivider()
+                SettingsSwitch(
+                    symbol: "menubar.rectangle",
+                    title: "Show menu bar icon",
+                    subtitle: "Access your apps and lock controls from the menu bar.",
+                    isOn: viewModel.showMenuBarIcon
+                )
+                CardDivider()
+                SettingsSwitch(
+                    symbol: "bell",
+                    title: "Launch notifications",
+                    subtitle: "Notify me when a protected app opens.",
+                    isOn: viewModel.binding(\.notifyOnProtectedLaunch)
+                )
             }
             if let error = viewModel.loginItemError {
                 SettingsFootnote(text: "\(error)", isError: true)
             }
-        }
-
-        SettingsSection(title: "Menu Bar") {
-            SettingsCard {
-                SettingsRow(
-                    symbol: "menubar.rectangle",
-                    title: "Show icon in menu bar",
-                    subtitle: "Lock state and your protected apps, one click away."
-                ) {
-                    Toggle("", isOn: viewModel.showMenuBarIcon).labelsHidden()
-                }
-                CardDivider()
-                SettingsRow(
-                    symbol: "bell.fill",
-                    title: "Notify when a protected app launches",
-                    subtitle: "A quiet confirmation that FreshLock stepped in."
-                ) {
-                    Toggle("", isOn: viewModel.binding(\.notifyOnProtectedLaunch)).labelsHidden()
-                }
-            }
             if !viewModel.showMenuBarIcon.wrappedValue {
-                SettingsFootnote(text: "Reopen FreshLock from Finder or Spotlight to bring back its window.")
+                SettingsFootnote(text: "Reopen FreshLock from Finder or Spotlight to see this window.")
             }
         }
 
@@ -90,23 +69,19 @@ struct PreferencesView: View {
             SettingsCard {
                 SettingsRow(
                     symbol: "rectangle.on.rectangle",
-                    title: "Overlay style",
-                    subtitle: "What covers a locked app while it waits for you."
+                    title: "Lock screen",
+                    subtitle: "Choose how FreshLock covers app windows."
                 )
                 CardContinuation {
                     OverlayStylePicker(selection: viewModel.binding(\.overlayStyle))
                 }
-            }
-            SettingsCard {
-                // Remains enabled on older OS so the preference persists; glass
-                // is a no-op until macOS 26+ (see LiquidGlass.swift).
-                SettingsRow(
+                CardDivider()
+                SettingsSwitch(
                     symbol: "circle.lefthalf.filled",
-                    title: "Use Liquid Glass",
-                    subtitle: "Opt FreshLock's own surfaces into the system glass material."
-                ) {
-                    Toggle("", isOn: viewModel.binding(\.preferLiquidGlass)).labelsHidden()
-                }
+                    title: "Liquid Glass",
+                    subtitle: "Use translucent glass for FreshLock controls.",
+                    isOn: viewModel.binding(\.preferLiquidGlass)
+                )
             }
             if !LiquidGlassSupport.isAvailable {
                 SettingsFootnote(text: LiquidGlassSupport.unavailableNote)
@@ -114,18 +89,16 @@ struct PreferencesView: View {
         }
     }
 
-    // MARK: Locking
-
     @ViewBuilder
     private var lockingPage: some View {
-        SettingsSection(title: "Relock") {
+        SettingsSection(title: "Automatic locking") {
             SettingsCard {
                 SettingsRow(
                     symbol: "clock.arrow.circlepath",
-                    title: "Default relock",
-                    subtitle: "\"When switching away\" matches iOS - it re-asks each time you return."
+                    title: "Default rule",
+                    subtitle: "Applies to apps without a custom rule."
                 ) {
-                    Picker("", selection: defaultRelockKind) {
+                    Picker("Default rule", selection: defaultRelockKind) {
                         ForEach(PolicyKind.explicitCases, id: \.self) { Text($0.displayName).tag($0) }
                     }
                     .labelsHidden()
@@ -133,116 +106,97 @@ struct PreferencesView: View {
                 }
                 if defaultRelockKind.wrappedValue.needsMinutes {
                     CardContinuation {
-                        Stepper(
-                            "Minutes: \(defaultRelockMinutes.wrappedValue)",
-                            value: defaultRelockMinutes,
-                            in: 1 ... 240
-                        )
-                        .font(.system(size: 12))
+                        Stepper(value: defaultRelockMinutes, in: 1 ... 240) {
+                            Text("\(defaultRelockMinutes.wrappedValue) min")
+                                .monospacedDigit()
+                        }
+                        .fixedSize()
                     }
+                }
+                CardDivider()
+                SettingsSwitch(
+                    symbol: "arrow.left.arrow.right",
+                    title: "Lock when switching away",
+                    subtitle: "Apply this to every protected app, even those with a custom rule.",
+                    isOn: viewModel.binding(\.requireEveryLaunch)
+                )
+                CardDivider()
+                SettingsRow(
+                    symbol: "hourglass",
+                    title: "Grace period",
+                    subtitle: "After unlocking, ignore app switches for this long."
+                ) {
+                    GracePeriodEditor(seconds: viewModel.binding(\.gracePeriodSeconds))
                 }
             }
             if defaultRelockKind.wrappedValue == .afterInactivity {
-                SettingsFootnote(text: "Inactivity uses real keyboard and mouse idle time, not time since unlock.")
-            }
-
-            SettingsCard {
-                SettingsRow(
-                    symbol: "arrow.uturn.backward",
-                    title: "Relock when switching away (all apps)",
-                    subtitle: """
-                    Paranoid mode: applies to every app regardless of its own policy. \
-                    Unlock still sticks while you stay in the app; quitting always clears it.
-                    """
-                ) {
-                    Toggle("", isOn: viewModel.binding(\.requireEveryLaunch)).labelsHidden()
-                }
+                SettingsFootnote(text: "Inactivity starts after your last keyboard or mouse input.")
             }
         }
 
         SettingsSection(title: "Authentication") {
             SettingsCard {
-                SettingsRow(
+                SettingsSwitch(
                     symbol: "touchid",
                     title: "Prompt automatically",
-                    subtitle: """
-                    On: Touch ID appears the moment you enter a protected app. \
-                    Off: the overlay waits until you click Unlock.
-                    """
+                    subtitle: "Ask when a locked app opens. Turn off to wait until you click Unlock.",
+                    isOn: viewModel.binding(\.automaticallyPromptAuthentication)
+                )
+            }
+        }
+    }
+
+    private var shortcutsPage: some View {
+        SettingsSection(title: "Global shortcuts") {
+            SettingsCard {
+                SettingsRow(
+                    symbol: "lock",
+                    title: "Lock all",
+                    subtitle: "Lock every protected app immediately."
                 ) {
-                    Toggle("", isOn: viewModel.binding(\.automaticallyPromptAuthentication)).labelsHidden()
+                    ShortcutRecorderView(shortcut: viewModel.shortcut(\.lockAllShortcut), label: "Lock all")
                 }
                 CardDivider()
                 SettingsRow(
-                    symbol: "hourglass",
-                    title: "Grace period",
-                    subtitle: "Time before relock when switching away."
+                    symbol: "lock.open",
+                    title: "Unlock all",
+                    subtitle: "Authenticate once for open protected apps."
                 ) {
-                    GracePeriodEditor(seconds: viewModel.binding(\.gracePeriodSeconds))
-                        .labelsHidden()
-                        .fixedSize()
+                    ShortcutRecorderView(shortcut: viewModel.shortcut(\.unlockAllShortcut), label: "Unlock all")
                 }
             }
-        }
-    }
-
-    // MARK: Shortcuts
-
-    private var shortcutsPage: some View {
-        SettingsSection(title: "Global Shortcuts") {
-            SettingsCard {
-                SettingsRow(symbol: "lock.fill", title: "Lock All") {
-                    ShortcutRecorderView(shortcut: viewModel.binding(\.lockAllShortcut))
-                        .frame(width: 150, height: 24)
-                }
-                CardDivider()
-                SettingsRow(symbol: "lock.open.fill", title: "Unlock All") {
-                    ShortcutRecorderView(shortcut: viewModel.binding(\.unlockAllShortcut))
-                        .frame(width: 150, height: 24)
-                }
+            if let message = viewModel.shortcutError {
+                SettingsFootnote(text: "\(message)", isError: true)
             }
-            SettingsFootnote(text: "Each shortcut needs at least one of ⌘/⌥/⌃. Press ⌫ while recording to clear.")
+            SettingsFootnote(
+                text: "Include ⌘, ⌥ or ⌃ in each shortcut. While recording, press Delete to clear or Esc to cancel."
+            )
         }
     }
-
-    // MARK: Backup
 
     private var backupPage: some View {
-        SettingsSection(title: "Configuration File") {
+        SettingsSection(title: "Configuration") {
             SettingsCard {
                 SettingsActionRow(
                     symbol: "square.and.arrow.up",
                     title: "Export configuration…",
-                    subtitle: "Save your protected apps and preferences to a JSON file.",
+                    subtitle: "Save your app list and preferences as a JSON file.",
                     action: exportConfiguration
                 )
                 CardDivider()
                 SettingsActionRow(
                     symbol: "square.and.arrow.down",
                     title: "Import configuration…",
-                    subtitle: "Replace the current setup with a saved file.",
+                    subtitle: "Replace this setup with a saved configuration.",
                     action: importConfiguration
                 )
             }
             if let backupStatus = viewModel.backupStatus {
                 SettingsFootnote(text: "\(backupStatus)", isError: viewModel.backupIsError)
             }
-            SettingsFootnote(text: "The file never contains passwords.")
+            SettingsFootnote(text: "Backups include app names, paths and settings. They never include passwords.")
         }
     }
-
-    // MARK: About
-
-    private var aboutPane: some View {
-        ScrollView {
-            AboutView()
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
-        }
-        .scrollBounceBehavior(.basedOnSize)
-    }
-
-    // MARK: Bindings
 
     private var relockPolicy: Binding<RelockPolicy> {
         viewModel.binding(\.defaultRelockPolicy)
@@ -268,8 +222,6 @@ struct PreferencesView: View {
         )
     }
 
-    // MARK: Backup actions
-
     private func exportConfiguration() {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
@@ -289,6 +241,15 @@ struct PreferencesView: View {
         panel.allowedContentTypes = [.json]
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        let alert = NSAlert()
+        alert.messageText = "Replace your current configuration?"
+        alert.informativeText = "“\(url.lastPathComponent)” will replace your app list and preferences. " +
+            "Apps missing from this file will lose protection."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Replace").hasDestructiveAction = true
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
+
         do {
             try viewModel.importConfiguration(from: url)
             viewModel.setBackupStatus("Imported from \(url.lastPathComponent).", isError: false)

@@ -32,41 +32,24 @@ extension LockCoordinator {
         }
     }
 
-    /// Success only counts while the process we authenticated against - or a
-    /// live sibling of the same bundle - is still around.
+    /// Never transfer a successful prompt to a replacement process.
     private func grantAfterSuccess(app: ProtectedApp, config: Configuration, authenticatedPID: pid_t) {
         let bundleID = app.bundleIdentifier
-        let livePIDs = ProtectedAppProcess.allPIDs(forBundleID: bundleID)
-        let grantPID: pid_t? = livePIDs.contains(authenticatedPID)
-            ? authenticatedPID
-            : livePID(for: bundleID)
-        guard let grantPID else {
+        guard ProtectedAppProcess.allPIDs(forBundleID: bundleID).contains(authenticatedPID) else {
             store.lock(bundleID)
-            overlay.dismissOverlay(for: bundleID)
             visibility.stopKeeping(bundleID)
-            Log.lifecycle.notice("Auth succeeded but process gone/replaced - not granting unlock")
+            overlay.dismissOverlay(for: bundleID)
+            reconcileDeadSessions()
             return
         }
         visibility.stopKeeping(bundleID)
-        Log.lifecycle.info("Auth success for \(bundleID, privacy: .public) sessionPID=\(grantPID)")
-        handleSuccess(app: app, config: config, pid: grantPID)
+        Log.lifecycle.info("Auth success for \(bundleID, privacy: .public) sessionPID=\(authenticatedPID)")
+        handleSuccess(app: app, config: config, pid: authenticatedPID)
     }
 
-    /// Internal cancel (switch-away / tear-down) versus the user pressing Cancel
-    /// on the sheet. Either way the app stays locked; only the user's cancel
-    /// leaves the overlay waiting for another explicit Unlock.
+    /// Internal cancellation invalidates the task before it reaches resolve.
     private func handleCancellation(app: ProtectedApp) {
         let bundleID = app.bundleIdentifier
-        if ignoreNextAuthCancel.remove(bundleID) != nil {
-            visibility.stopKeeping(bundleID)
-            store.lock(bundleID)
-            if livePID(for: bundleID) == nil {
-                overlay.dismissOverlay(for: bundleID)
-            } else {
-                overlay.pinCover(for: bundleID)
-            }
-            return
-        }
         visibility.unhide(bundleID)
         visibility.startKeeping(bundleID)
         overlay.pinCover(for: bundleID)
@@ -80,7 +63,7 @@ extension LockCoordinator {
         let bundleID = app.bundleIdentifier
         visibility.unhide(bundleID)
         overlay.pinCover(for: bundleID)
-        if !promptBudget.allowAutomaticPrompt(for: bundleID) {
+        if !promptBudget.hasBudget(for: bundleID) {
             fallBackToManualUnlock(bundleID, reason: "system cancelled repeatedly")
         }
     }
@@ -91,8 +74,8 @@ extension LockCoordinator {
         promptBudget.clearHistory(for: bundleID)
         let policy = app.effectiveRelockPolicy(default: config.settings.defaultRelockPolicy)
         let scope: UnlockScope = switch policy {
-        case let .afterMinutes(m): .forDuration(TimeInterval(m * 60))
-        case let .afterInactivity(m): .untilInactivity(TimeInterval(m * 60))
+        case let .afterMinutes(m): .forDuration(TimeInterval(m) * 60)
+        case let .afterInactivity(m): .untilInactivity(TimeInterval(m) * 60)
         case .everyLaunch, .manualOnly: .untilLogout
         default: .untilSleep
         }
@@ -101,7 +84,6 @@ extension LockCoordinator {
         startProcessPolling()
         visibility.stopKeeping(bundleID)
         overlay.dismissOverlay(for: bundleID)
-        securing.remove(bundleID)
         awaitingManualUnlock.remove(bundleID)
 
         if let running = runningApp(for: bundleID) {
@@ -122,14 +104,13 @@ extension LockCoordinator {
             NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).forEach { $0.terminate() }
             store.lock(bundleID)
             overlay.dismissOverlay(for: bundleID)
-            securing.remove(bundleID)
             awaitingManualUnlock.remove(bundleID)
             failureCounts[bundleID] = nil
             promptBudget.clearHistory(for: bundleID)
         } else {
             visibility.unhide(bundleID)
             overlay.pinCover(for: bundleID)
-            if !promptBudget.allowAutomaticPrompt(for: bundleID) {
+            if !promptBudget.hasBudget(for: bundleID) {
                 fallBackToManualUnlock(bundleID, reason: "authentication kept failing")
             }
         }

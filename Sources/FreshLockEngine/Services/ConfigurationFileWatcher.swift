@@ -33,7 +33,6 @@ public final class ConfigurationFileWatcher {
     private let url: URL
     private let onChange: () -> Void
     private var source: DispatchSource?
-    private var fileDescriptor: CInt = -1
     private var lastSignature: FileSignature?
     private var pendingCheck: DispatchWorkItem?
 
@@ -47,7 +46,8 @@ public final class ConfigurationFileWatcher {
         // of the config file, whereas a descriptor on the file itself would go
         // stale.
         let directory = url.deletingLastPathComponent()
-        fileDescriptor = open(directory.path, O_EVTONLY)
+        guard source == nil else { return }
+        let fileDescriptor = open(directory.path, O_EVTONLY)
         guard fileDescriptor >= 0 else {
             Log.settings.error("Config watcher: cannot open \(directory.path, privacy: .public)")
             return
@@ -69,10 +69,10 @@ public final class ConfigurationFileWatcher {
                 self?.scheduleCheck()
             }
         }
-        source?.setCancelHandler { [weak self] in
-            guard let self, fileDescriptor >= 0 else { return }
+        // Cancellation is asynchronous. Close this source's descriptor even
+        // if the watcher has deallocated or already opened a replacement.
+        source?.setCancelHandler {
             close(fileDescriptor)
-            fileDescriptor = -1
         }
         source?.resume()
         Log.settings.debug("Config watcher started")
@@ -103,7 +103,7 @@ public final class ConfigurationFileWatcher {
     private func emitIfChanged() {
         pendingCheck = nil
         let current = Self.signature(of: url)
-        guard current != lastSignature else { return }
+        guard source != nil, current != lastSignature else { return }
         lastSignature = current
         onChange()
     }

@@ -1,16 +1,6 @@
 #!/usr/bin/env swift
-//
-//  generate-icon.swift
-//  FreshLock dock / app icon for macOS Sequoia–Tahoe.
-//
-//  Soft single-hue teal field + white shield-lock silhouette (lock + shield
-//  fused into one mark). Subtle same-hue material depth only. No navy canvas,
-//  no cyan→green marketing gradient, no radial glow blob.
-//
-//  Usage: swift Scripts/generate-icon.swift
-//  Writes Packaging/AppIcon.iconset/*.png and Packaging/AppIcon.icns
-//  (build-app.sh copies AppIcon.icns into the app bundle).
-//
+// Run swift Scripts/generate-icon.swift to rebuild the app and menu bar
+// assets from the same editable fingerprint mark.
 
 import AppKit
 import Foundation
@@ -22,147 +12,26 @@ let packaging = root.appendingPathComponent("Packaging")
 let iconset = packaging.appendingPathComponent("AppIcon.iconset")
 try? FileManager.default.createDirectory(at: iconset, withIntermediateDirectories: true)
 
-func hex(_ v: UInt32, alpha: CGFloat = 1) -> NSColor {
-    NSColor(
-        srgbRed: CGFloat((v >> 16) & 0xFF) / 255,
-        green: CGFloat((v >> 8) & 0xFF) / 255,
-        blue: CGFloat(v & 0xFF) / 255,
-        alpha: alpha
-    )
+let artwork = try String(contentsOf: packaging.appendingPathComponent("FreshLock.svg"), encoding: .utf8)
+guard let icon = NSImage(data: Data(artwork.utf8)),
+      let start = artwork.range(of: "<g "),
+      let end = artwork.range(of: "</g>")
+else {
+    throw CocoaError(.fileReadCorruptFile)
 }
 
-// Soft teal field: hue held, value shifts for material depth (not multi-hue marketing).
-let fieldTop = hex(0x62C2CB)
-let fieldBottom = hex(0x348F9A)
-let punch = hex(0x2A7882)
-let mark = hex(0xFFFFFF)
-
-/// Soft shield body (FreshLock = lock + shield), y-up AppKit coords.
-func shieldBody(in size: CGFloat) -> NSBezierPath {
-    let cx = size / 2
-    let top = size * 0.40
-    let bottom = size * 0.12
-    let halfW = size * 0.235
-    let left = cx - halfW
-    let right = cx + halfW
-    let topR = size * 0.065
-    let path = NSBezierPath()
-
-    // Top edge with rounded corners, then sides taper into a soft tip.
-    path.move(to: CGPoint(x: left + topR, y: top))
-    path.line(to: CGPoint(x: right - topR, y: top))
-    path.appendArc(
-        withCenter: CGPoint(x: right - topR, y: top - topR),
-        radius: topR,
-        startAngle: 90,
-        endAngle: 0,
-        clockwise: true
-    )
-    path.curve(
-        to: CGPoint(x: cx, y: bottom),
-        controlPoint1: CGPoint(x: right, y: top - size * 0.22),
-        controlPoint2: CGPoint(x: right - size * 0.02, y: bottom + size * 0.10)
-    )
-    path.curve(
-        to: CGPoint(x: left, y: top - topR),
-        controlPoint1: CGPoint(x: left + size * 0.02, y: bottom + size * 0.10),
-        controlPoint2: CGPoint(x: left, y: top - size * 0.22)
-    )
-    path.appendArc(
-        withCenter: CGPoint(x: left + topR, y: top - topR),
-        radius: topR,
-        startAngle: 180,
-        endAngle: 90,
-        clockwise: true
-    )
-    path.close()
-    return path
+/// The menu bar tints the alpha channel. Omit the tile and fit the ridges
+/// to the available height so the same mark reads at 18 points.
+let template = """
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="12 12 76 76">
+\(artwork[start.lowerBound ..< end.upperBound])
+</svg>
+"""
+guard let menuIcon = NSImage(data: Data(template.utf8)) else {
+    throw CocoaError(.fileReadCorruptFile)
 }
 
-func drawIcon(size: CGFloat) -> NSImage {
-    let image = NSImage(size: NSSize(width: size, height: size))
-    image.lockFocus()
-    let bounds = NSRect(x: 0, y: 0, width: size, height: size)
-
-    // Full-bleed field. System applies the Dock squircle mask.
-    NSGradient(colors: [fieldTop, fieldBottom])!.draw(in: bounds, angle: -90)
-
-    // Soft top sheen: directional material light, not a halo behind the mark.
-    if size >= 48 {
-        NSGradient(colors: [
-            NSColor.white.withAlphaComponent(0.20),
-            NSColor.white.withAlphaComponent(0.0)
-        ])!.draw(
-            in: NSRect(x: 0, y: size * 0.55, width: size, height: size * 0.45),
-            angle: -90
-        )
-    }
-
-    let cx = size / 2
-    let bodyTop = size * 0.40
-    let halfW = size * 0.235
-
-    // Shackle arching above the shield.
-    let archR = halfW * 0.72
-    let stroke = size * 0.068
-    let legInset = size * 0.018
-    let legBottom = bodyTop - size * 0.02
-    let archCenterY = bodyTop + size * 0.095
-    let legX1 = cx - archR
-    let legX2 = cx + archR
-
-    let shackle = NSBezierPath()
-    shackle.lineWidth = stroke
-    shackle.lineCapStyle = .round
-    shackle.lineJoinStyle = .round
-    shackle.move(to: CGPoint(x: legX1, y: legBottom - legInset))
-    shackle.line(to: CGPoint(x: legX1, y: archCenterY))
-    shackle.appendArc(
-        withCenter: CGPoint(x: cx, y: archCenterY),
-        radius: archR,
-        startAngle: 180,
-        endAngle: 0,
-        clockwise: true
-    )
-    shackle.line(to: CGPoint(x: legX2, y: legBottom - legInset))
-    mark.setStroke()
-    shackle.stroke()
-
-    // Shield body.
-    let body = shieldBody(in: size)
-    mark.setFill()
-    body.fill()
-
-    // Keyhole punch (scaled up at tiny sizes for legibility).
-    let holeScale: CGFloat = size < 32 ? 1.3 : (size < 64 ? 1.1 : 1.0)
-    let holeR = size * 0.040 * holeScale
-    let holeC = CGPoint(x: cx, y: size * 0.318)
-    punch.setFill()
-    NSBezierPath(ovalIn: NSRect(
-        x: holeC.x - holeR,
-        y: holeC.y - holeR,
-        width: holeR * 2,
-        height: holeR * 2
-    )).fill()
-
-    let slotW = size * 0.032 * holeScale
-    let slotH = size * 0.095
-    NSBezierPath(
-        roundedRect: NSRect(
-            x: cx - slotW / 2,
-            y: size * 0.195,
-            width: slotW,
-            height: slotH
-        ),
-        xRadius: slotW / 2,
-        yRadius: slotW / 2
-    ).fill()
-
-    image.unlockFocus()
-    return image
-}
-
-func writePNG(pixels: Int, name: String) throws {
+func writePNG(_ image: NSImage, pixels: Int, to url: URL) throws {
     let rep = NSBitmapImageRep(
         bitmapDataPlanes: nil,
         pixelsWide: pixels,
@@ -181,7 +50,7 @@ func writePNG(pixels: Int, name: String) throws {
     ctx.shouldAntialias = true
     ctx.imageInterpolation = .high
     NSGraphicsContext.current = ctx
-    drawIcon(size: CGFloat(pixels)).draw(
+    image.draw(
         in: NSRect(x: 0, y: 0, width: pixels, height: pixels),
         from: .zero,
         operation: .copy,
@@ -189,7 +58,7 @@ func writePNG(pixels: Int, name: String) throws {
     )
     NSGraphicsContext.restoreGraphicsState()
     let data = rep.representation(using: .png, properties: [:])!
-    try data.write(to: iconset.appendingPathComponent(name))
+    try data.write(to: url)
 }
 
 let variants: [(Int, String)] = [
@@ -200,8 +69,10 @@ let variants: [(Int, String)] = [
     (512, "icon_512x512.png"), (1024, "icon_512x512@2x.png")
 ]
 for (px, name) in variants {
-    try writePNG(pixels: px, name: name)
+    try writePNG(icon, pixels: px, to: iconset.appendingPathComponent(name))
 }
+
+try writePNG(menuIcon, pixels: 36, to: packaging.appendingPathComponent("FreshLockTemplate.png"))
 
 print("Wrote \(variants.count) PNGs to \(iconset.path)")
 

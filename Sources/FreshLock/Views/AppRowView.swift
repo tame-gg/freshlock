@@ -1,120 +1,138 @@
-//
-//  AppRowView.swift
-//  FreshLock
-//
-//  A single app row for an inset grouped list: icon, name, caption, favourite,
-//  options, protection switch. No per-row card borders - the list group
-//  provides the surface (BetterDisplay / System Settings style).
-//
-
 import FreshLockCore
 import SwiftUI
 
 struct AppRowView: View {
     @ObservedObject var viewModel: ProtectionViewModel
     let app: InstalledApp
+    let grid: Bool
+    let installed: Bool
+    @State private var hovering = false
 
     private var isProtected: Bool {
-        viewModel.isProtected(app.bundleIdentifier)
+        viewModel.isProtected(app.id)
     }
 
     private var isFavorite: Bool {
-        viewModel.isFavorite(app.bundleIdentifier)
+        viewModel.isFavorite(app.id)
     }
 
     private var showOptions: Binding<Bool> {
-        Binding(
-            get: { viewModel.optionsPresentedFor == app.bundleIdentifier },
-            set: { viewModel.optionsPresentedFor = $0 ? app.bundleIdentifier : nil }
-        )
+        Binding(get: { viewModel.optionsPresentedFor == app.id }, set: { value in
+            if value {
+                viewModel.optionsPresentedFor = app.id
+            } else if viewModel.optionsPresentedFor == app.id {
+                viewModel.optionsPresentedFor = nil
+            }
+        })
     }
 
     var body: some View {
-        HStack(spacing: 12) {
-            icon
-            VStack(alignment: .leading, spacing: 2) {
-                Text(app.name)
-                    .font(.body.weight(.medium))
-                Text(app.bundleIdentifier)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-            Spacer(minLength: 8)
-            controls
-        }
-        .padding(.vertical, 4)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(app.name)\(isProtected ? ", protected" : "")")
-    }
-
-    private var icon: some View {
-        app.iconImage
-            .resizable()
-            .frame(width: 32, height: 32)
-            .overlay(alignment: .bottomTrailing) {
-                if isProtected {
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 7, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(2.5)
-                        .background(Theme.protected, in: Circle())
-                        .offset(x: 2, y: 2)
+        let shape = RoundedRectangle(cornerRadius: Theme.cardCornerRadius)
+        Group {
+            if grid {
+                VStack(spacing: 7) {
+                    icon
+                    name
+                    protection
                 }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 16)
+                .overlay(alignment: .topLeading) { favorite.padding(6) }
+                .overlay(alignment: .topTrailing) { options.padding(6) }
+            } else {
+                HStack(spacing: 12) {
+                    icon
+                    VStack(alignment: .leading, spacing: 3) {
+                        name
+                        Text(installed ? app.id : "Not found on this Mac")
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    }
+                    Spacer(minLength: 0)
+                    favorite
+                    options
+                    protection
+                }
+                .padding(.horizontal, 16).padding(.vertical, 10)
             }
-            .accessibilityHidden(true)
+        }
+        .background(Theme.accent.opacity(isProtected ? 0.065 : 0), in: shape)
+        .background(Theme.cardFill, in: shape)
+        .overlay(shape.strokeBorder(isProtected || hovering ? Theme.accent.opacity(0.45) : Theme.cardStroke)
+            .allowsHitTesting(false))
+        .onHover { hovering = $0 }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .contain)
     }
 
-    private var controls: some View {
-        HStack(spacing: 6) {
-            Button {
-                viewModel.toggleFavorite(for: app)
-            } label: {
-                Image(systemName: isFavorite ? "star.fill" : "star")
-                    .foregroundStyle(isFavorite ? Theme.accent : .secondary)
-            }
-            .buttonStyle(.borderless)
-            .help(isFavorite ? "Remove from favorites" : "Add to favorites")
-            .accessibilityLabel(isFavorite ? "Remove \(app.name) from favorites" : "Add \(app.name) to favorites")
+    private var name: some View {
+        Text(app.name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+            .truncationMode(.middle).padding(.horizontal, grid ? 10 : 0)
+            .help("\(app.name)\n\(app.id)")
+    }
 
-            Button {
-                showOptions.wrappedValue = true
-            } label: {
-                Image(systemName: "ellipsis.circle")
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.borderless)
-            .help("Options")
-            .accessibilityLabel("Options for \(app.name)")
-            .popover(isPresented: showOptions, arrowEdge: .bottom) {
-                AppOptionsPopover(viewModel: viewModel, app: app)
-            }
-
-            Toggle("", isOn: Binding(
-                get: { isProtected },
-                set: { _ in viewModel.toggleProtection(for: app) }
-            ))
-            .toggleStyle(.switch)
-            .labelsHidden()
-            .accessibilityLabel("Protect \(app.name)")
+    @ViewBuilder private var icon: some View {
+        let size: CGFloat = grid ? 60 : 40
+        if installed {
+            app.iconImage.resizable().frame(width: size, height: size).accessibilityHidden(true)
+        } else {
+            Image(systemName: "app.dashed").font(.largeTitle).foregroundStyle(.secondary)
+                .frame(width: size, height: size).help("Not found on this Mac")
         }
+    }
+
+    private var protection: some View {
+        Toggle(isOn: Binding(get: { isProtected }, set: { viewModel.setProtection($0, for: app) })) {
+            Text(isProtected ? "Protected" : "Protect")
+                .font(.callout.weight(.medium))
+                .frame(width: 62, alignment: .leading)
+                .foregroundStyle(isProtected ? Theme.accent : .secondary)
+        }
+        .toggleStyle(.switch)
+        .controlSize(.small)
+        .fixedSize()
+        .accessibilityLabel("Protect \(app.name)")
+    }
+
+    private var favorite: some View {
+        Button { viewModel.toggleFavorite(for: app) } label: {
+            Image(systemName: isFavorite ? "star.fill" : "star")
+                .foregroundStyle(isFavorite ? Color.orange : .secondary)
+                .frame(width: 26, height: 26).contentShape(Rectangle())
+        }
+        .help(isFavorite ? "Remove from favorites" : "Add to favorites")
+        .accessibilityLabel(isFavorite ? "Remove \(app.name) from favorites" : "Favorite \(app.name)")
+    }
+
+    private var options: some View {
+        Button { showOptions.wrappedValue = true } label: {
+            Image(systemName: "ellipsis").fontWeight(.bold).foregroundStyle(.secondary)
+                .frame(width: 26, height: 26).contentShape(Rectangle())
+        }
+        .help("App options")
+        .accessibilityLabel("Options for \(app.name)")
+        .popover(isPresented: showOptions) { AppOptionsPopover(viewModel: viewModel, app: app) }
     }
 }
 
-/// Per-app options: relock policy and terminate-after-failures.
 private struct AppOptionsPopover: View {
     @ObservedObject var viewModel: ProtectionViewModel
     let app: InstalledApp
-
     private var entry: ProtectedApp? {
-        viewModel.protectedApp(for: app.bundleIdentifier)
+        viewModel.protectedApp(for: app.id)
     }
 
     var body: some View {
-        Form {
-            Text(app.name).font(.headline)
-
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(app.name).font(.title3.bold())
+                Text(app.id).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            Divider()
+            Picker("Category", selection: Binding(
+                get: { entry?.category ?? .other }, set: { viewModel.setCategory($0, for: app) }
+            )) {
+                ForEach(AppCategory.allCases, id: \.self) { Text($0.displayName).tag($0) }
+            }
             Picker("Auto Relock", selection: policyKind) {
                 Text("Default (\(viewModel.defaultRelockPolicy.editorLabel))").tag(PolicyKind.useDefault)
                 ForEach(PolicyKind.explicitCases, id: \.self) { Text($0.displayName).tag($0) }
@@ -122,15 +140,12 @@ private struct AppOptionsPopover: View {
             if policyKind.wrappedValue.needsMinutes {
                 Stepper("After \(minutes.wrappedValue) min", value: minutes, in: 1 ... 240)
             }
-
             Toggle("Quit after repeated failures", isOn: terminateEnabled)
             if entry?.terminateAfterFailures != nil {
                 Stepper("After \(terminateLimit.wrappedValue) attempts", value: terminateLimit, in: 1 ... 10)
             }
         }
-        .formStyle(.grouped)
-        .frame(width: 280)
-        .padding(4)
+        .frame(width: 300).padding(20)
     }
 
     private var policyKind: Binding<PolicyKind> {

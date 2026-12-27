@@ -24,77 +24,121 @@ struct LockOverlayView: View {
     /// same rounded (continuous) corners rather than sharp rectangular ones.
     var cornerRadius: CGFloat = 10
 
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var accent: Color {
+        colorScheme == .dark ? Color(red: 0.13, green: 0.77, blue: 0.66) : Color(red: 0, green: 0.45, blue: 0.41)
+    }
+
     var body: some View {
         ZStack {
             backdrop
-            content
+            // Small utility windows can be as little as 80 × 80. The cover must
+            // fit their actual bounds, including both actions, at every size.
+            ViewThatFits {
+                prompt
+                actions.padding(10)
+                compactActions
+            }
+            .tint(accent)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("\(appName) is locked")
         }
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     }
 
     @ViewBuilder private var backdrop: some View {
         switch style {
-        case .blur:
+        case .blur where !reduceTransparency:
             VisualEffectBlur(material: .fullScreenUI, blendingMode: .behindWindow)
-        case .solid:
+        case .blur, .solid:
             Color(nsColor: .windowBackgroundColor)
         }
     }
 
-    private var content: some View {
+    private var prompt: some View {
         VStack(spacing: 18) {
-            ZStack {
-                Circle()
-                    .fill(.thinMaterial)
-                    .frame(width: 128, height: 128)
-                Image(systemName: symbol)
-                    .font(.system(size: 44, weight: .semibold))
-                    .foregroundStyle(.tint)
-                    .symbolRenderingMode(.hierarchical)
-            }
-            .overlay(alignment: .bottomTrailing) {
-                icon
-                    .resizable()
-                    .frame(width: 44, height: 44)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .offset(x: 6, y: 6)
-            }
-            .accessibilityHidden(true)
+            icon.resizable()
+                .frame(width: 90, height: 90)
+                .shadow(color: .black.opacity(0.14), radius: 8, y: 5)
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: "lock.fill")
+                        .font(.title3)
+                        .foregroundStyle(.white)
+                        .frame(width: 32, height: 32)
+                        .background(
+                            LinearGradient(colors: [.teal, accent], startPoint: .topLeading, endPoint: .bottomTrailing),
+                            in: Circle()
+                        )
+                        .overlay(Circle().stroke(.white.opacity(0.45)))
+                }
+                .accessibilityHidden(true)
 
-            VStack(spacing: 4) {
+            VStack(spacing: 6) {
                 Text(appName)
-                    .font(.title.weight(.bold))
-                Text("Locked · Unlock with \(method.displayName)")
-                    .font(.headline)
+                    .font(.system(size: 24, weight: .semibold))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .frame(width: 274)
+                Text(instruction)
+                    .font(.body)
                     .foregroundStyle(.secondary)
             }
-
-            HStack(spacing: 12) {
-                Button(role: .destructive, action: onQuit) {
-                    Text("Quit")
-                        .frame(minWidth: 90)
-                }
-                .controlSize(.large)
-                .keyboardShortcut(.cancelAction)
-                .accessibilityLabel("Quit \(appName)")
-                .accessibilityHint("Closes the protected app")
-
-                Button(action: onUnlock) {
-                    Label("Unlock", systemImage: symbol)
-                        .frame(minWidth: 110)
-                }
-                .controlSize(.large)
-                .modifier(UnlockButtonStyle())
-                .keyboardShortcut(.defaultAction)
-                .accessibilityLabel("Unlock \(appName)")
-                .accessibilityHint("Authenticate with \(method.displayName)")
-            }
-            .padding(.top, 4)
+            actions.padding(.top, 6)
         }
-        .padding(40)
-        .modifier(OverlayPanelChrome(useGlass: style == .blur))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(appName) is locked")
+        .padding(30)
+        .modifier(OverlayPanelChrome(useGlass: style == .blur && !reduceTransparency))
+        .padding(12)
+    }
+
+    private var instruction: String {
+        switch method {
+        case .touchID: "Use Touch ID to unlock"
+        case .watch: "Use your Apple Watch to unlock"
+        case .password: "Use your Mac password to unlock"
+        case .unavailable: "Authentication unavailable"
+        }
+    }
+
+    private var actions: some View {
+        HStack(spacing: 12) {
+            quitButton
+            unlockButton
+        }
+        .controlSize(.large)
+    }
+
+    private var compactActions: some View {
+        VStack(spacing: 5) {
+            unlockButton
+            quitButton
+        }
+        .controlSize(.small)
+        .labelStyle(.iconOnly)
+    }
+
+    private var unlockButton: some View {
+        Button(action: onUnlock) {
+            Label(method == .unavailable ? "Try Again" : "Unlock", systemImage: symbol)
+                .padding(.horizontal, 7)
+        }
+        .buttonStyle(.borderedProminent)
+        .keyboardShortcut(.defaultAction)
+        .accessibilityLabel("Unlock \(appName)")
+        .accessibilityHint(instruction)
+        .help("Unlock \(appName)")
+    }
+
+    private var quitButton: some View {
+        Button(role: .destructive, action: onQuit) {
+            Label("Quit", systemImage: "xmark")
+                .padding(.horizontal, 7)
+        }
+        .keyboardShortcut(.cancelAction)
+        .accessibilityLabel("Quit \(appName)")
+        .accessibilityHint("Closes the protected app")
+        .help("Quit \(appName)")
     }
 
     private var symbol: String {
@@ -102,7 +146,7 @@ struct LockOverlayView: View {
         case .touchID: "touchid"
         case .watch: "applewatch"
         case .password: "key.fill"
-        case .unavailable: "exclamationmark.triangle.fill"
+        case .unavailable: "arrow.clockwise"
         }
     }
 }
@@ -114,23 +158,12 @@ private struct OverlayPanelChrome: ViewModifier {
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *), useGlass {
             content
-                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
         } else if useGlass {
             content
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
         } else {
             content
-        }
-    }
-}
-
-/// Prefer `.glassProminent` when available; otherwise bordered prominent.
-private struct UnlockButtonStyle: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
-            content.buttonStyle(.glassProminent)
-        } else {
-            content.buttonStyle(.borderedProminent)
         }
     }
 }

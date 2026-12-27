@@ -73,8 +73,8 @@ final class AppEnvironment {
             let engine = LockEngine(
                 authService: authService,
                 unlockStore: unlockStore,
-                configProvider: { [settingsService] in (try? settingsService.load()) ?? .empty },
-                configFileURL: settingsService.storeURL
+                settingsService: settingsService,
+                initialConfiguration: configurationStore.configuration
             )
             engine.start()
             self.engine = engine

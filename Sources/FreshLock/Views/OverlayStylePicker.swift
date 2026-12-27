@@ -2,97 +2,87 @@
 //  OverlayStylePicker.swift
 //  FreshLock
 //
-//  A choice between two looks is better shown than named, so each option is a
-//  tile rendering the effect it selects: the blurred option really is a blur
-//  over content, the solid one really is the window fill. A pop-up menu of the
-//  words "Blurred" and "Solid" made the user open Settings, pick one, and go
-//  look at a locked app to find out what they had chosen.
-//
 
 import FreshLockCore
 import SwiftUI
 
 struct OverlayStylePicker: View {
     @Binding var selection: OverlayStyle
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
-        HStack(spacing: 10) {
-            ForEach(OverlayStyle.allCases, id: \.self) { style in
-                tile(for: style)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                ForEach(OverlayStyle.allCases, id: \.self) { style in
+                    tile(style)
+                }
+            }
+            if reduceTransparency {
+                Text("Reduce Transparency is on. Both styles use a solid background.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func tile(for style: OverlayStyle) -> some View {
-        let isSelected = selection == style
+    private func tile(_ style: OverlayStyle) -> some View {
+        let selected = selection == style
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         return Button {
             selection = style
         } label: {
-            VStack(spacing: 7) {
-                preview(for: style)
-                    .frame(height: 52)
+            VStack(spacing: 8) {
+                preview(style)
+                    .frame(height: 76)
                     .frame(maxWidth: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                Text(style.displayName)
-                    .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(.primary)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                HStack(spacing: 6) {
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(selected ? Theme.accent : Color.secondary)
+                    Text(style.displayName)
+                        .font(.callout.weight(.medium))
+                }
             }
-            .padding(7)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(isSelected ? Theme.sidebarSelection : Color.clear)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(
-                        isSelected ? Theme.wellGlyph.opacity(0.55) : Theme.cardStroke,
-                        lineWidth: isSelected ? 1.5 : 1
-                    )
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(6)
+            .padding(.bottom, 3)
+            .background(Theme.accent.opacity(selected ? 0.07 : 0), in: shape)
+            .overlay(shape.strokeBorder(selected ? Theme.accent : Theme.cardStroke, lineWidth: selected ? 2 : 1))
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(style.displayName)
-        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    /// A miniature of what the lock cover will look like: sample content with
-    /// the chosen treatment over it, plus the padlock the real overlay shows.
-    private func preview(for style: OverlayStyle) -> some View {
+    /// Miniature lock prompt over a sample desktop, never live window content.
+    private func preview(_ style: OverlayStyle) -> some View {
         ZStack {
-            switch style {
-            case .blur:
-                // A real blur radius, not a material: a material samples what is
-                // behind the *window*, so over a sibling view it flattens into a
-                // wash and the tile stops looking like a blur at all.
-                sampleContent
-                    .blur(radius: 7)
-                    .overlay(Rectangle().fill(Color.white.opacity(0.18)))
-            case .solid:
-                sampleContent
-                    .overlay(Rectangle().fill(Theme.windowBackground))
+            if style == .blur, !reduceTransparency {
+                LinearGradient(
+                    colors: [Color(hex: 0x163956), Color(hex: 0x26978B), Color(hex: 0xA7E6BF)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                .overlay {
+                    Ellipse()
+                        .fill(.white.opacity(0.32))
+                        .offset(x: -36, y: 30)
+                        .blur(radius: 12)
+                }
+            } else {
+                Color(nsColor: .windowBackgroundColor)
             }
-            Image(systemName: "lock.fill")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(style == .blur ? .white : .secondary)
-        }
-        .clipped()
-    }
-
-    private var sampleContent: some View {
-        LinearGradient(
-            colors: [Theme.brand.opacity(0.85), Theme.accent.opacity(0.7), Theme.brand.opacity(0.5)],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
-        .overlay(alignment: .topLeading) {
-            VStack(alignment: .leading, spacing: 4) {
-                Capsule().fill(.white.opacity(0.55)).frame(width: 34, height: 4)
-                Capsule().fill(.white.opacity(0.4)).frame(width: 52, height: 4)
-                Capsule().fill(.white.opacity(0.4)).frame(width: 26, height: 4)
+            VStack(spacing: 5) {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(Theme.accent)
+                Capsule().fill(.secondary.opacity(0.5)).frame(width: 34, height: 3)
+                Capsule().fill(Theme.accent).frame(width: 22, height: 5)
             }
-            .padding(8)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 9)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+            .shadow(color: .black.opacity(0.11), radius: 4, y: 2)
         }
     }
 }

@@ -87,6 +87,16 @@ let package = Package(
             ]
         ),
         .testTarget(
+            name: "FreshLockTests",
+            dependencies: ["FreshLock", "FreshLockCore", "FreshLockEngine"],
+            path: "Tests/FreshLockTests"
+        ),
+        .testTarget(
+            name: "FreshLockEngineTests",
+            dependencies: ["FreshLockCore", "FreshLockEngine"],
+            path: "Tests/FreshLockEngineTests"
+        ),
+        .testTarget(
             name: "FreshLockCoreTests",
             dependencies: ["FreshLockCore", "FreshLockEnforce"],
             path: "Tests/FreshLockCoreTests"

@@ -2,104 +2,121 @@
 //  ShortcutRecorderView.swift
 //  FreshLock
 //
-//  A small control for capturing a global keyboard shortcut. Clicking it enters
-//  "recording" mode; the next modified key-down is captured as a `GlobalShortcut`.
-//  Escape cancels, Delete/Backspace (with no modifiers) clears the shortcut.
-//
-//  It is implemented as an `NSViewRepresentable` wrapping a focusable `NSView`,
-//  because reliably capturing a raw key-down with modifiers is an AppKit
-//  responder-chain concern that SwiftUI doesn't expose directly.
-//
 
 import AppKit
 import FreshLockCore
 import SwiftUI
 
+/// Use a native button for keyboard focus, VoiceOver and the AppKit responder chain.
 struct ShortcutRecorderView: NSViewRepresentable {
     @Binding var shortcut: GlobalShortcut?
+    let label: String
 
-    func makeNSView(context _: Context) -> RecorderNSView {
-        let view = RecorderNSView()
-        view.onCapture = { shortcut = $0 }
-        view.onClear = { shortcut = nil }
-        return view
+    func makeNSView(context _: Context) -> RecorderButton {
+        RecorderButton(frame: .zero)
     }
 
-    func updateNSView(_ nsView: RecorderNSView, context _: Context) {
-        nsView.shortcut = shortcut
-        nsView.needsDisplay = true
+    func updateNSView(_ button: RecorderButton, context _: Context) {
+        button.shortcut = shortcut
+        button.setAccessibilityLabel("\(label) shortcut")
+        button.onChange = { shortcut = $0 }
+    }
+
+    func sizeThatFits(_: ProposedViewSize, nsView _: RecorderButton, context _: Context) -> CGSize? {
+        CGSize(width: 148, height: 30)
     }
 }
 
-/// The focusable AppKit view that does the capturing and draws the current state.
-final class RecorderNSView: NSView {
-    var shortcut: GlobalShortcut?
-    var onCapture: ((GlobalShortcut) -> Void)?
-    var onClear: (() -> Void)?
+final class RecorderButton: NSButton {
+    var shortcut: GlobalShortcut? {
+        didSet { refreshTitle() }
+    }
+
+    var onChange: ((GlobalShortcut?) -> Void)?
 
     private var isRecording = false {
-        didSet { needsDisplay = true }
+        didSet { refreshTitle() }
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        target = self
+        action = #selector(toggleRecording)
+        bezelStyle = .rounded
+        setButtonType(.momentaryPushIn)
+        font = .systemFont(ofSize: 12, weight: .medium)
+        refreshTitle()
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        nil
     }
 
     override var acceptsFirstResponder: Bool {
         true
     }
 
-    override var intrinsicContentSize: NSSize {
-        NSSize(width: 140, height: 24)
+    @objc private func toggleRecording() {
+        guard window?.makeFirstResponder(self) == true else { return }
+        isRecording.toggle()
     }
 
-    override func mouseDown(with _: NSEvent) {
-        isRecording.toggle()
-        if isRecording {
-            window?.makeFirstResponder(self)
+    private func refreshTitle() {
+        title = isRecording ? "Type shortcut…" : (shortcut?.displayString ?? "Record shortcut")
+        setAccessibilityValue(title)
+    }
+
+    /// A Command combination would otherwise reach the app menu before keyDown.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard isRecording, window?.firstResponder === self, event.type == .keyDown else {
+            return super.performKeyEquivalent(with: event)
         }
+        keyDown(with: event)
+        return true
     }
 
     override func keyDown(with event: NSEvent) {
-        guard isRecording else { super.keyDown(with: event); return }
-
-        // Escape cancels; bare Delete clears.
-        if event.keyCode == 53 { // Escape
-            isRecording = false
+        guard isRecording else {
+            super.keyDown(with: event)
             return
         }
-        if event.keyCode == 51, event.modifierFlags.isDisjoint(with: [.command, .option, .control]) {
-            onClear?()
-            isRecording = false
-            return
-        }
-
-        if let captured = GlobalShortcut(event: event) {
-            onCapture?(captured)
-            isRecording = false
+        if event.keyCode == 53 {
+            stopRecording()
+        } else if [51, 117].contains(event.keyCode),
+                  event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift])
+        {
+            stopRecording()
+            onChange?(nil)
+        } else if let captured = GlobalShortcut(event: event) {
+            stopRecording()
+            onChange?(captured)
         } else {
-            NSSound.beep() // needs at least one non-shift modifier
+            NSSound.beep()
         }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        stopRecording()
+        let center = NotificationCenter.default
+        center.removeObserver(self, name: NSWindow.didResignKeyNotification, object: window)
+        if let newWindow {
+            center.addObserver(
+                self,
+                selector: #selector(stopRecording),
+                name: NSWindow.didResignKeyNotification,
+                object: newWindow
+            )
+        }
+    }
+
+    @objc private func stopRecording() {
+        isRecording = false
     }
 
     override func resignFirstResponder() -> Bool {
-        isRecording = false
+        stopRecording()
         return super.resignFirstResponder()
-    }
-
-    override func draw(_: NSRect) {
-        let radius: CGFloat = 5
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: radius, yRadius: radius)
-        (isRecording ? NSColor.controlAccentColor.withAlphaComponent(0.15) : NSColor.controlBackgroundColor).setFill()
-        path.fill()
-        (isRecording ? NSColor.controlAccentColor : NSColor.separatorColor).setStroke()
-        path.lineWidth = isRecording ? 2 : 1
-        path.stroke()
-
-        let text: String = isRecording ? "Type shortcut…" : (shortcut?.displayString ?? "Click to record")
-        let color: NSColor = shortcut == nil && !isRecording ? .secondaryLabelColor : .labelColor
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 12, weight: .medium),
-            .foregroundColor: color
-        ]
-        let size = text.size(withAttributes: attrs)
-        let origin = NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2)
-        text.draw(at: origin, withAttributes: attrs)
     }
 }

@@ -42,12 +42,10 @@ final class WindowManager {
         let window = Self.makeWindow(
             title: "FreshLock",
             contentViewController: hosting,
-            size: NSSize(width: 820, height: 640),
-            minSize: NSSize(width: 720, height: 520),
-            showsToolbarTitle: true
+            size: NSSize(width: 966, height: 710),
+            minSize: NSSize(width: 764, height: 560)
         )
         window.setFrameAutosaveName("FreshLockMainWindow")
-        window.toolbarStyle = .unified
         mainController = NSWindowController(window: window)
         mainController?.showWindow(nil)
         Task { await environment.protectionViewModel.refreshInstalledApps() }
@@ -90,38 +88,22 @@ final class WindowManager {
         contentViewController: NSViewController,
         size: NSSize,
         minSize: NSSize,
-        resizable: Bool = true,
-        showsToolbarTitle: Bool = false
+        resizable: Bool = true
     ) -> NSWindow {
         var style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable]
         if resizable {
             style.insert(.resizable)
         }
-        // `.fullSizeContentView` only belongs with a transparent titlebar. Paired
-        // with the unified toolbar it pushes the content up behind an opaque
-        // titlebar, which draws a hard seam straight across the toolbar row.
-        if !showsToolbarTitle {
-            style.insert(.fullSizeContentView)
-        }
+        style.insert(.fullSizeContentView)
         let window = NSWindow(contentViewController: contentViewController)
         window.styleMask = style
         window.title = title
-        // Main catalogue keeps a unified toolbar (search + nav title). Other
-        // windows stay chrome-light with a transparent titlebar.
-        if showsToolbarTitle {
-            window.titlebarAppearsTransparent = false
-            window.titleVisibility = .visible
-        } else {
-            window.titlebarAppearsTransparent = true
-            window.titleVisibility = .hidden
-        }
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
         window.isMovableByWindowBackground = true
         window.setContentSize(size)
         window.minSize = minSize
         window.isReleasedWhenClosed = false
-        // Menu-bar (LSUIElement) apps: hide normal windows when another app
-        // is focused so chrome never floats over unrelated apps.
-        window.hidesOnDeactivate = true
         window.center()
         return window
     }

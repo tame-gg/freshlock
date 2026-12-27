@@ -151,19 +151,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return .terminateLater
     }
 
-    /// Reopening FreshLock (Finder/Spotlight/Dock). The window is never shown
-    /// automatically at launch. On reopen we only surface it when the menu-bar
-    /// icon is hidden — otherwise that would be the only way in. When the icon is
-    /// visible, opening the app just activates it; use the menu bar to open the
-    /// window, so it never pops up unexpectedly.
     func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
-        MainActor.assumeIsolated {
-            let menuBarHidden = !UserDefaults.standard.bool(forKey: MenuBarPreference.key)
-            if menuBarHidden {
-                WindowManager.shared.showMain()
-            } else {
-                NSApp.activate(ignoringOtherApps: true)
-            }
+        if onboarding?.hasCompletedOnboarding == false {
+            onboarding?.presentIfNeeded()
+        } else {
+            WindowManager.shared.showMain()
         }
         return true
     }

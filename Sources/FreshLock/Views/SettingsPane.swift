@@ -39,7 +39,7 @@ enum SettingsPane: String, CaseIterable, Hashable, Identifiable {
         case .shortcuts: "command"
         case .backup: "externaldrive.fill"
         case .advanced: "wrench.and.screwdriver.fill"
-        case .about: "info"
+        case .about: "info.circle"
         }
     }
 
@@ -48,7 +48,7 @@ enum SettingsPane: String, CaseIterable, Hashable, Identifiable {
     var summary: String {
         switch self {
         case .general: "Startup, menu bar, and how a locked app looks."
-        case .locking: "When FreshLock asks for Touch ID again."
+        case .locking: "Choose when apps require authentication again."
         case .shortcuts: "Global keys for locking and unlocking everything."
         case .backup: "Move protected apps and preferences between Macs."
         case .advanced: "Permissions, developer tools, and the setup guide."

@@ -68,6 +68,14 @@ public struct Configuration: Codable, Hashable, Sendable {
         guard config.schemaVersion <= currentSchemaVersion else {
             throw ConfigurationError.unsupportedSchema(config.schemaVersion)
         }
+        var ids = Set<String>()
+        for app in config.protectedApps {
+            guard !app.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  ids.insert(app.id).inserted
+            else {
+                throw ConfigurationError.invalidIdentifier(app.id)
+            }
+        }
         return config
     }
 }
@@ -77,4 +85,14 @@ public enum ConfigurationError: Error, Equatable, Sendable {
     /// The document was written by a newer version of FreshLock than this build
     /// understands.
     case unsupportedSchema(Int)
+    case invalidIdentifier(String)
+}
+
+extension ConfigurationError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case let .unsupportedSchema(version): "Configuration version \(version) requires a newer FreshLock."
+        case let .invalidIdentifier(id): "Missing or duplicate app identifier “\(id)”."
+        }
+    }
 }

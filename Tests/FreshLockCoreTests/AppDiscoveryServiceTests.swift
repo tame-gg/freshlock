@@ -44,6 +44,19 @@ struct AppDiscoveryServiceTests {
         #expect(zeta?.version == "2.0")
     }
 
+    @Test func includesStandaloneTargetsAndExcludesHosts() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let finder = try makeBundle(in: dir, name: "Finder", bundleID: "com.apple.finder", version: "1")
+        _ = try makeBundle(in: dir, name: "FreshLock", bundleID: "gg.tame.freshlock", version: "1")
+        _ = try makeBundle(in: dir, name: "Helper", bundleID: "gg.tame.freshlock.helper", version: "1")
+        _ = try makeBundle(in: dir, name: "Broken", bundleID: "", version: "1")
+        for paths in [[finder], [dir]] {
+            let apps = AppDiscoveryService(searchPaths: paths).discoverApps()
+            #expect(apps.map(\.id) == ["com.apple.finder"])
+        }
+    }
+
     @Test func ignoresNonAppEntries() throws {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

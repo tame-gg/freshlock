@@ -19,11 +19,13 @@ import FreshLockCore
 @MainActor
 final class RelockManager {
     private let store: UnlockStateStore
+    private let cancelPendingUnlocks: () -> Void
     private var observers: [NSObjectProtocol] = []
     private var distributedObservers: [NSObjectProtocol] = []
     private var inactivityTimer: Timer?
 
-    init(store: UnlockStateStore) {
+    init(store: UnlockStateStore, cancelPendingUnlocks: @escaping () -> Void) {
+        self.cancelPendingUnlocks = cancelPendingUnlocks
         self.store = store
     }
 
@@ -72,6 +74,7 @@ final class RelockManager {
     // MARK: - Handlers
 
     private func handleSleep() {
+        cancelPendingUnlocks()
         store.revokeGrants { scope in
             if case .untilSleep = scope {
                 return true
@@ -82,6 +85,7 @@ final class RelockManager {
     }
 
     private func handleScreenLock() {
+        cancelPendingUnlocks()
         // Walk-away signal: clear time-bounded and until-sleep grants. Keep
         // untilLogout (every-launch / manual-only) so those policies mean what
         // they say - only Lock All or process exit clears them.
@@ -95,6 +99,7 @@ final class RelockManager {
     }
 
     private func handleSessionInactive() {
+        cancelPendingUnlocks()
         store.revokeGrants { scope in
             if case .untilSleep = scope {
                 return true

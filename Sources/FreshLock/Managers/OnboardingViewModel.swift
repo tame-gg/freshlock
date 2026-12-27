@@ -29,28 +29,41 @@ final class OnboardingViewModel: ObservableObject {
         case backward
     }
 
-    @Published var step: Step = .welcome
+    @Published private(set) var step: Step = .welcome {
+        didSet {
+            // Preferences can remain open alongside a replay.
+            if step == .gracePeriod {
+                gracePeriodSeconds = store.configuration.settings.gracePeriodSeconds
+            } else if step == .launchAtLogin || step == .done {
+                launchAtLoginEnabled = loginItem.isEnabled
+            }
+        }
+    }
+
     @Published private(set) var navigationDirection: NavigationDirection = .forward
-    @Published var launchAtLoginEnabled: Bool
-    @Published var gracePeriodSeconds: Int
+    @Published private(set) var launchAtLoginEnabled: Bool
+    @Published private(set) var loginItemError: String?
+    let isReplay: Bool
+    @Published private(set) var gracePeriodSeconds: Int
+    @Published private(set) var gracePeriodError: String?
     @Published var accessibilityTrusted: Bool = AccessibilityPermission.isTrusted
     /// Path of the running `.app` - shown when trust is missing so developers can
     /// match the System Settings row to this process.
-    @Published private(set) var runningBundlePath: String = AccessibilityPermission.runningBundlePathDisplay
+    let runningBundlePath = AccessibilityPermission.runningBundlePathDisplay
 
     private let loginItem: LoginItemServiceProtocol
     private let store: ConfigurationStore
     private let onFinish: () -> Void
     private let onQuit: () -> Void
-    private var accessibilityPoll: Timer?
-    private var becomeActiveObserver: NSObjectProtocol?
 
     init(
         loginItem: LoginItemServiceProtocol,
         store: ConfigurationStore,
+        isReplay: Bool = false,
         onFinish: @escaping () -> Void,
         onQuit: @escaping () -> Void
     ) {
+        self.isReplay = isReplay
         self.loginItem = loginItem
         self.store = store
         self.onFinish = onFinish
@@ -87,9 +100,6 @@ final class OnboardingViewModel: ObservableObject {
         refreshAccessibilityStatus()
         guard canContinue else { return }
 
-        if step == .accessibility {
-            stopAccessibilityMonitoring()
-        }
         if let nextStep = Step(rawValue: step.rawValue + 1) {
             navigationDirection = .forward
             step = nextStep
@@ -97,9 +107,6 @@ final class OnboardingViewModel: ObservableObject {
     }
 
     func back() {
-        if step == .accessibility {
-            stopAccessibilityMonitoring()
-        }
         if let prev = Step(rawValue: step.rawValue - 1) {
             navigationDirection = .backward
             step = prev
@@ -111,31 +118,48 @@ final class OnboardingViewModel: ObservableObject {
     /// Prompt TCC for this binary, then open Accessibility settings if still untrusted.
     func requestAccessibility() {
         accessibilityTrusted = AccessibilityPermission.requestTrust()
-        runningBundlePath = AccessibilityPermission.runningBundlePathDisplay
         if !accessibilityTrusted {
             AccessibilityPermission.openSystemSettings()
         }
     }
 
     func refreshAccessibilityStatus() {
-        accessibilityTrusted = AccessibilityPermission.isTrusted
-        runningBundlePath = AccessibilityPermission.runningBundlePathDisplay
+        let trusted = AccessibilityPermission.isTrusted
+        if trusted != accessibilityTrusted {
+            accessibilityTrusted = trusted
+        }
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {
         do {
             try loginItem.setEnabled(enabled)
-            launchAtLoginEnabled = loginItem.isEnabled
+            loginItemError = loginItem.isEnabled == enabled ? nil :
+                "Check FreshLock in System Settings → General → Login Items & Extensions."
         } catch {
             Log.lifecycle.error("Onboarding launch-at-login failed: \(error.localizedDescription)")
-            launchAtLoginEnabled = loginItem.isEnabled
+            loginItemError = "Couldn’t change launch at login. Check that FreshLock is in Applications."
+        }
+        syncLoginItem()
+    }
+
+    private func syncLoginItem() {
+        let enabled = loginItem.isEnabled
+        if launchAtLoginEnabled != enabled {
+            launchAtLoginEnabled = enabled
+            loginItemError = nil
+        }
+        if store.configuration.settings.launchAtLogin != enabled {
+            if !store.update({ $0.settings.launchAtLogin = enabled }), loginItemError == nil {
+                loginItemError = "FreshLock couldn’t save this preference in your backup settings."
+            }
         }
     }
 
     func setGracePeriodSeconds(_ seconds: Int) {
         let clamped = max(0, seconds)
-        gracePeriodSeconds = clamped
-        store.update { $0.settings.gracePeriodSeconds = clamped }
+        let saved = store.update { $0.settings.gracePeriodSeconds = clamped }
+        gracePeriodSeconds = store.configuration.settings.gracePeriodSeconds
+        gracePeriodError = saved ? nil : "FreshLock couldn’t save your grace period. Try again in Settings."
     }
 
     func finish() {
@@ -144,69 +168,29 @@ final class OnboardingViewModel: ObservableObject {
         guard accessibilityTrusted else {
             navigationDirection = .backward
             step = .accessibility
-            startAccessibilityMonitoring()
             return
         }
-        stopAccessibilityMonitoring()
         onFinish()
     }
 
     /// Escape hatch while the first-run window has no close button. Presenter
     /// decides terminate vs dismiss (replay from Preferences).
     func quit() {
-        stopAccessibilityMonitoring()
         onQuit()
     }
 
-    // MARK: - Accessibility monitoring
-
-    /// Poll + re-check on foreground while the Accessibility page is visible.
-    /// System Settings toggles often only apply to this process after the app
-    /// becomes active again.
-    func startAccessibilityMonitoring() {
-        stopAccessibilityMonitoring()
-        refreshAccessibilityStatus()
-
-        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.refreshAccessibilityStatus()
-            }
-        }
-        // `.common` so the poll keeps firing while the user is in System Settings
-        // tracking loops / other modal UI.
-        RunLoop.main.add(timer, forMode: .common)
-        accessibilityPoll = timer
-
-        becomeActiveObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didBecomeActiveNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.handleReactivation()
-            }
-        }
-    }
-
-    /// FreshLock became active again - typically the user returning from System
-    /// Settings after toggling the Accessibility switch. Re-check trust and, if it
-    /// is now granted while the Accessibility page is showing, advance for them.
-    ///
-    /// Auto-advance is deliberately confined to reactivation (not the 1 Hz poll):
-    /// the page never moves on behind the user's back while they are away, only in
-    /// direct response to them coming back with permission granted.
-    private func handleReactivation() {
-        refreshAccessibilityStatus()
-        guard step == .accessibility, accessibilityTrusted else { return }
-        next()
-    }
-
-    func stopAccessibilityMonitoring() {
-        accessibilityPoll?.invalidate()
-        accessibilityPoll = nil
-        if let becomeActiveObserver {
-            NotificationCenter.default.removeObserver(becomeActiveObserver)
-            self.becomeActiveObserver = nil
+    /// The poll only updates the indicator. Advance when returning from System Settings.
+    func handleReactivation() {
+        switch step {
+        case .accessibility:
+            next()
+        case .launchAtLogin, .done:
+            refreshAccessibilityStatus()
+            syncLoginItem()
+        case .gracePeriod:
+            gracePeriodSeconds = store.configuration.settings.gracePeriodSeconds
+        default:
+            break
         }
     }
 }
