@@ -1,6 +1,6 @@
 cask "freshlock" do
-  version "1.70"
-  sha256 "4a15c3d4dd4a65969f041a3c8db614d399aa40b3863d43fd3614a4eada808060"
+  version "2.0"
+  sha256 "c1a46248bc2f288478706a0cc09f0074d93b1192abc213ba11fa55ca25adb79e"
 
   url "https://github.com/tame-gg/freshlock/releases/download/v#{version}/FreshLock.zip"
   name "FreshLock"
@@ -14,14 +14,7 @@ cask "freshlock" do
   # Clear Gatekeeper quarantine so macOS does not report the non-notarized app as
   # "damaged" and refuse to open it.
   #
-  # Releases are signed with a stable "tame.gg" certificate. macOS binds the
-  # Accessibility (TCC) grant to the app's designated requirement, which for a
-  # cert-signed build is anchored to that certificate rather than the code hash -
-  # so the grant survives updates. Re-signing ad-hoc here would strip that stable
-  # signature and revert the requirement to a per-build cdhash pin, dropping the
-  # grant on every update. So preserve a valid signature; only fall back to an
-  # ad-hoc signature if the shipped bundle does not verify (e.g. an old
-  # unsigned build), which at least lets it launch.
+  # Preserve the signature from the release archive when it verifies.
   postflight do
     app_path = "#{appdir}/FreshLock.app"
     system_command "/usr/bin/xattr", args: ["-cr", app_path]
@@ -49,14 +42,8 @@ cask "freshlock" do
     FreshLock needs Accessibility permission to place its lock overlay above other
     apps. Grant it in System Settings → Privacy & Security → Accessibility.
 
-    Release builds are signed with a stable "tame.gg" certificate but are not
-    Apple-notarized. After install, this cask clears Gatekeeper quarantine so the
-    app opens. If macOS still says the app is "damaged", run:
-
-      xattr -cr "#{appdir}/FreshLock.app"
-
-    Because the signing certificate is stable across releases, the Accessibility
-    permission you grant is retained across app updates.
+    FreshLock 2.0 is ad-hoc signed and is not Apple-notarized. After updating,
+    check Accessibility and grant access again if macOS asks.
 
     FreshLock is a userland deterrent, not an OS-enforced security boundary. See
     the project's SECURITY.md for the honest threat model.

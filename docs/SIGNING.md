@@ -1,8 +1,9 @@
 # Signing & Accessibility persistence
 
-FreshLock is distributed without a paid Apple Developer ID. To keep the macOS
-**Accessibility (TCC) grant from being lost on every update**, releases are
-signed with a **stable, self-signed `tame.gg` certificate**.
+FreshLock 2.0 ships through Homebrew with an ad-hoc signature. Users who
+upgrade should check Accessibility and grant access again if prompted.
+Version 1.70 used the self-signed `tame.gg` certificate. The instructions
+below describe how to resume signing with that identity when it is available.
 
 ## Why this matters
 
@@ -62,4 +63,5 @@ Notes:
 
 The 1.69 and earlier ad-hoc builds have a different (cdhash) requirement, so the
 first move to a `tame.gg`-signed build (1.70) needs Accessibility granted **once
-more**. From 1.70 onward the grant carries across updates.
+more**. The grant can carry across updates signed with the same certificate.
+The 2.0 ad-hoc build has a different requirement.
