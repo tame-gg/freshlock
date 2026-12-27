@@ -124,7 +124,7 @@ struct PreferencesView: View {
                 SettingsRow(
                     symbol: "hourglass",
                     title: "Grace period",
-                    subtitle: "After unlocking, ignore app switches for this long."
+                    subtitle: "Keep windows covered but skip repeat prompts if you return within this time."
                 ) {
                     GracePeriodEditor(seconds: viewModel.binding(\.gracePeriodSeconds))
                 }

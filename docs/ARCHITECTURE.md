@@ -78,12 +78,12 @@ NSWorkspace didLaunch / didActivate
         ▼
   AppMonitorService  ──(Combine)──►  LockCoordinator
                                         │
-                         beginSecuring (no frontmost gate)
+                         beginSecuring (foreground app)
                                         │
                          OverlayService  pin cover + wait for window
                          AccessibilityService (AX window events)
                                         │
-                         (locked UI visible — do not activate FreshLock)
+                         (locked UI visible before authentication)
                                         │
                          AuthenticationService  (UIAgent focused LA sheet)
                               success │ failure
@@ -100,15 +100,19 @@ matching grants in `UnlockStateStore`. Screen lock clears everything except
 checked on a light timer against real keyboard/mouse idle time. Together these
 drive auto-relock without busy-polling.
 
-### Why the host must not activate before Touch ID
+### Background window privacy
 
-FreshLock (and the helper) run as `.accessory` menu-bar processes. Calling
-`NSApp.activate(ignoringOtherApps:)` on an accessory/LSUIElement host causes
-macOS to **hide** the previously frontmost app — the protected app appears to
-open and then vanish. LocalAuthentication presents its sheet through
-`LocalAuthentication.UIAgent`, which takes focus for Touch ID without FreshLock
-stealing activation. The pipeline is: reveal protected app → show lock overlay →
-`evaluatePolicy` (focused system sheet on top).
+The foreground overlay floats above app content. When focus moves away,
+FreshLock reads the on-screen window list, matches each normal window by
+process and window number, and places a non-activating panel immediately
+above that window at normal level. It never uses the full-screen fallback in
+the background. Clicking a privacy cover brings the target app forward.
+
+Switch-away grace postpones re-authentication while keeping the cover
+visible. A quick return removes the cover only while the same live session
+still has its grant. A switch to the authentication host during a prompt
+does not count as leaving the app. Background tracking alone never activates
+the protected app or starts an authentication prompt.
 
 ### Application identity
 

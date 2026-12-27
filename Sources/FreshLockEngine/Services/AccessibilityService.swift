@@ -30,9 +30,7 @@ enum FreshLockIdentity {
     static let localAuthUIAgent = "com.apple.LocalAuthentication.UIAgent"
     static let securityAgent = "com.apple.SecurityAgent"
 
-    /// FreshLock's own processes. A cover must never be raised while one of
-    /// these owns the screen - the panel floats above ordinary windows, so a
-    /// cover sized to the protected app would land on top of FreshLock's UI.
+    /// Distinguishes a switch to the library from hosting authentication.
     static let hostBundleIDs: Set<String> = {
         var ids: Set<String> = [mainBundleID, helperBundleID]
         if let own = Bundle.main.bundleIdentifier {

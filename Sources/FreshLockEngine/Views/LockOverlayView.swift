@@ -23,6 +23,9 @@ struct LockOverlayView: View {
     /// Corner radius matching the covered macOS window, so the overlay has the
     /// same rounded (continuous) corners rather than sharp rectangular ones.
     var cornerRadius: CGFloat = 10
+    /// Background clicks bring the app forward without passing the click
+    /// into its contents or invoking an obscured Unlock/Quit button.
+    var onReturn: (() -> Void)?
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
@@ -34,16 +37,30 @@ struct LockOverlayView: View {
     var body: some View {
         ZStack {
             backdrop
-            // Small utility windows can be as little as 80 × 80. The cover must
-            // fit their actual bounds, including both actions, at every size.
-            ViewThatFits {
-                prompt
-                actions.padding(10)
-                compactActions
+            if let onReturn {
+                Button(action: onReturn) {
+                    Image(systemName: "lock.fill")
+                        .font(.title)
+                        .padding(16)
+                        .background(.regularMaterial, in: Circle())
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .allowsWindowActivationEvents()
+                .accessibilityLabel("Return to \(appName)")
+            } else {
+                // Small utility windows can be as little as 80 × 80. The cover must
+                // fit their actual bounds, including both actions, at every size.
+                ViewThatFits {
+                    prompt
+                    actions.padding(10)
+                    compactActions
+                }
+                .tint(accent)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("\(appName) is locked")
             }
-            .tint(accent)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("\(appName) is locked")
         }
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     }

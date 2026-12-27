@@ -1,22 +1,6 @@
-//
-//  OverlayService.swift
-//  FreshLockEngine
-//
-//  Owns the lock overlay windows. While a protected app is being secured the
-//  overlay must cover its windows as soon as they exist — without waiting for
-//  a Dock click, and without becoming key (which would fight Touch ID).
-//
-//  Covering policy while secured ("pinned"):
-//  • Always cover the protected app's windows, even if frontmost briefly lags
-//    behind launch (the previous frontmost-only gate caused the "click Dock
-//    first" failure mode).
-//  • Unpin / order out when the user activates a *different* non-transient app
-//    so we do not float a cover over unrelated work.
-//  • Re-pin when the protected app is activated again while still locked.
-//
-//  Panels are non-activating and sit at `.floating` — above app content, below
-//  LocalAuthentication's system UI.
-//
+// A foreground cover can float while the protected app owns focus. Background
+// covers must instead sit directly above each real window in the WindowServer
+// stack. That leaves unrelated windows in front of the blur.
 
 import AppKit
 import FreshLockCore
@@ -45,7 +29,7 @@ protocol OverlayServiceProtocol: AnyObject {
     func waitUntilCovering(for bundleID: String, timeout: Duration) async -> Bool
     /// Keep covering even when the protected app is not yet frontmost (launch).
     func pinCover(for bundleID: String)
-    /// Stop forcing cover; panels order out if another app is frontmost.
+    /// End the launch/auth handoff. Background windows retain their own covers.
     func unpinCover(for bundleID: String)
     func dismissOverlay(for bundleID: String)
     func dismissAll()
@@ -55,6 +39,7 @@ protocol OverlayServiceProtocol: AnyObject {
 /// covered app but deliberately does **not** take key focus — stealing focus
 /// fights Apple's Touch ID sheet and prevents authentication from completing.
 private final class OverlayPanel: NSPanel {
+    var backgroundTarget: Int?
     override var canBecomeKey: Bool {
         false
     }
@@ -81,7 +66,7 @@ final class OverlayService: OverlayServiceProtocol {
 
     private var contentByBundleID: [String: LockOverlayView] = [:]
     private(set) var pidByBundleID: [String: pid_t] = [:]
-    private var windowsByBundleID: [String: [NSWindow]] = [:]
+    private var windowsByBundleID: [String: [OverlayPanel]] = [:]
     private var trackTimers: [String: Timer] = [:]
     private var settleDeadlines: [String: Date] = [:]
     /// Frontmost PID at the last placement, so the cover is only re-raised when
@@ -94,7 +79,7 @@ final class OverlayService: OverlayServiceProtocol {
     /// has no enumerable windows, instead of blanketing every display (which
     /// covered FreshLock's own picker UI).
     private var lastFramesByBundleID: [String: [NSRect]] = [:]
-    /// Watches app switches so covers appear and disappear with the switch
+    /// Change panel levels synchronously with the app switch
     /// itself. Waiting for the backstop timer left a cover on screen for up to a
     /// second after the user moved to another app.
     private var activationObserver: NSObjectProtocol?
@@ -136,7 +121,7 @@ final class OverlayService: OverlayServiceProtocol {
     func showOverlay(_ request: OverlayRequest) {
         let bundleID = request.bundleID
         if contentByBundleID[bundleID] != nil {
-            pinCover(for: bundleID)
+            pinnedBundleIDs.insert(bundleID)
             updateWatchedPID(bundleID: bundleID, pid: request.pid)
             placeOrUpdate(bundleID)
             return
@@ -168,6 +153,7 @@ final class OverlayService: OverlayServiceProtocol {
         if let previous {
             accessibility.stopWatching(pid: previous)
         }
+        lastFramesByBundleID[bundleID] = nil
         pidByBundleID[bundleID] = pid
         startWatchingPID(bundleID: bundleID, pid: pid)
     }
@@ -233,28 +219,9 @@ final class OverlayService: OverlayServiceProtocol {
 
         let frontmost = NSWorkspace.shared.frontmostApplication
         var windows = windowsByBundleID[bundleID] ?? []
-        let covering = shouldCover(bundleID: bundleID, pid: pid, frontmost: frontmost)
-        var frames = covering ? framesForPID(pid) : []
-
-        if !frames.isEmpty {
-            lastFramesByBundleID[bundleID] = frames
-        } else if covering, pinnedBundleIDs.contains(bundleID) {
-            // Prefer last known app frames over blanketing a display.
-            frames = lastFramesByBundleID[bundleID] ?? []
-        }
-
-        // Last resort: the protected app owns the screen but exposes no
-        // enumerable windows. That happens with no Accessibility trust, or when
-        // its windows live on another Space (CGWindowList only reports the
-        // active one). Leaving it uncovered means no protection at all, so cover
-        // the displays — gated on the protected app actually being frontmost,
-        // which is what previously made a blanket cover blank FreshLock's own UI.
-        if frames.isEmpty, covering, let frontmost, frontmost.processIdentifier == pid {
-            frames = NSScreen.screens.map(\.frame)
-            Log.overlay.notice(
-                "No window frames for \(bundleID, privacy: .public) — covering displays"
-            )
-        }
+        let foreground = frontmost?.processIdentifier == pid
+        let stack = foreground ? [] : Self.visibleWindows(pid: pid)
+        let frames = foreground ? foregroundFrames(pid: pid, bundleID: bundleID) : stack.map(\.frame)
 
         guard !frames.isEmpty else {
             windows.forEach { $0.orderOut(nil) }
@@ -278,6 +245,20 @@ final class OverlayService: OverlayServiceProtocol {
             }
         }
 
+        if !foreground {
+            lastFrontmostPID[bundleID] = nil
+            for (panel, target) in zip(windows, stack) {
+                placeBehindForeground(panel, target: target, content: content, pid: pid, bundleID: bundleID)
+            }
+            return
+        }
+        for panel in windows where panel.backgroundTarget != nil {
+            panel.backgroundTarget = nil
+            panel.level = .floating
+            (panel.contentView as? NSHostingView<LockOverlayView>)?.rootView = content
+            changed = true
+        }
+
         // Re-raise when the stack could have shifted: geometry changed, a panel
         // is not on screen, or a different app came forward.
         let frontPID = frontmost?.processIdentifier
@@ -288,12 +269,38 @@ final class OverlayService: OverlayServiceProtocol {
         lastFrontmostPID[bundleID] = frontPID
     }
 
+    private func foregroundFrames(pid: pid_t, bundleID: String) -> [NSRect] {
+        var frames = framesForPID(pid)
+
+        if !frames.isEmpty {
+            lastFramesByBundleID[bundleID] = frames
+        } else if pinnedBundleIDs.contains(bundleID) {
+            // Prefer last known app frames over blanketing a display.
+            frames = lastFramesByBundleID[bundleID] ?? []
+        }
+
+        // Last resort: the protected app owns the screen but exposes no
+        // enumerable windows. That happens with no Accessibility trust, or when
+        // its windows live on another Space (CGWindowList only reports the
+        // active one). Leaving it uncovered means no protection at all, so cover
+        // the displays — gated on the protected app actually being frontmost,
+        // which is what previously made a blanket cover blank FreshLock's own UI.
+        if frames.isEmpty {
+            frames = NSScreen.screens.map(\.frame)
+            Log.overlay.notice(
+                "No window frames for \(bundleID, privacy: .public) — covering displays"
+            )
+        }
+
+        return frames
+    }
+
     private func framesForPID(_ pid: pid_t) -> [NSRect] {
         let axFrames = accessibility.windowFrames(pid: pid)
         if !axFrames.isEmpty {
             return axFrames
         }
-        return Self.cgWindowFrames(pid: pid)
+        return Self.visibleWindows(pid: pid).map(\.frame)
     }
 
     private func startTracking(_ bundleID: String) {
@@ -339,67 +346,41 @@ final class OverlayService: OverlayServiceProtocol {
         settleDeadlines[bundleID] = nil
     }
 
-    /// Whether the cover for `bundleID` belongs on screen right now.
-    ///
-    /// The panel sits at `.floating`, above every ordinary window, so it is only
-    /// ever safe while the app it is sized to owns the screen. Being pinned used
-    /// to force covering regardless of who was frontmost, which meant a locked
-    /// app's blur hung over whatever the user switched to - a Discord-shaped
-    /// panel floating on top of the editor they had tabbed into. Pinning now
-    /// only decides what to do when there is no frontmost app to consult.
-    private func shouldCover(bundleID: String, pid: pid_t, frontmost: NSRunningApplication?) -> Bool {
-        guard let frontmost else { return pinnedBundleIDs.contains(bundleID) }
-
-        if let id = frontmost.bundleIdentifier {
-            // FreshLock's own windows must never end up underneath a cover.
-            if FreshLockIdentity.hostBundleIDs.contains(id) {
-                return false
+    private func placeBehindForeground(
+        _ panel: OverlayPanel,
+        target: WindowAnchor,
+        content: LockOverlayView,
+        pid: pid_t,
+        bundleID: String
+    ) {
+        let reordering = panel.backgroundTarget != target.number
+        if reordering {
+            panel.backgroundTarget = target.number
+            panel.level = .normal
+            var privacyCover = content
+            privacyCover.onReturn = {
+                guard let app = NSRunningApplication(processIdentifier: pid),
+                      app.bundleIdentifier == bundleID else { return }
+                app.activate()
             }
-            // Our Touch ID sheet is up: hold the app covered behind it.
-            if FreshLockIdentity.authUIBundleIDs.contains(id) {
-                return pinnedBundleIDs.contains(bundleID)
-            }
+            (panel.contentView as? NSHostingView<LockOverlayView>)?.rootView = privacyCover
         }
-
-        if frontmost.processIdentifier == pid {
-            return true
+        // Recheck relative order even when geometry is unchanged. A window
+        // can move up in the stack without moving a single pixel.
+        if reordering || !panel.isVisible || target.above != panel.windowNumber {
+            panel.order(.above, relativeTo: target.number)
         }
-        if let app = NSRunningApplication(processIdentifier: pid), app.isActive {
-            return true
-        }
-        // Someone else's work is in front. Whatever the protected app is
-        // showing is behind their windows; floating a cover over it would put
-        // the blur on top of them instead.
-        return false
     }
 
-    // MARK: - Window geometry (CG fallback)
-
-    private static func cgWindowFrames(pid: pid_t) -> [NSRect] {
-        guard let primaryHeight = NSScreen.screens.first?.frame.height else { return [] }
-        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-        guard let infoList = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
-            return []
-        }
-
-        var frames: [NSRect] = []
-        for info in infoList {
-            guard
-                let ownerPID = info[kCGWindowOwnerPID as String] as? pid_t, ownerPID == pid,
-                let layer = info[kCGWindowLayer as String] as? Int, layer == 0,
-                let boundsDict = info[kCGWindowBounds as String] as? [String: Any],
-                let bounds = CGRect(dictionaryRepresentation: boundsDict as CFDictionary)
-            else { continue }
-
-            guard bounds.width >= 80, bounds.height >= 80 else { continue }
-
-            let cocoaY = primaryHeight - bounds.origin.y - bounds.height
-            frames.append(NSRect(x: bounds.origin.x, y: cocoaY, width: bounds.width, height: bounds.height))
-        }
-        return frames
+    private static func visibleWindows(pid: pid_t) -> [WindowAnchor] {
+        guard let height = NSScreen.screens.first?.frame.height,
+              let rows = CGWindowListCopyWindowInfo(
+                  [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID
+              ) as? [[String: Any]] else { return [] }
+        return WindowAnchor.targets(in: rows, pid: pid, primaryHeight: height)
     }
 
-    private static func makeOverlayWindow(frame: NSRect, content: LockOverlayView) -> NSWindow {
+    private static func makeOverlayWindow(frame: NSRect, content: LockOverlayView) -> OverlayPanel {
         let window = OverlayPanel(
             contentRect: frame,
             styleMask: [.borderless, .nonactivatingPanel],
@@ -407,6 +388,7 @@ final class OverlayService: OverlayServiceProtocol {
             defer: false
         )
         let hosting = NSHostingView(rootView: content)
+        hosting.sizingOptions = []
         hosting.wantsLayer = true
         window.contentView = hosting
         window.setFrame(frame, display: true)
@@ -424,7 +406,6 @@ final class OverlayService: OverlayServiceProtocol {
         window.isReleasedWhenClosed = false
         window.hidesOnDeactivate = false
         window.animationBehavior = .none
-        window.orderFrontRegardless()
         return window
     }
 }

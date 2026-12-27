@@ -1,6 +1,6 @@
 cask "freshlock" do
-  version "2.0"
-  sha256 "c1a46248bc2f288478706a0cc09f0074d93b1192abc213ba11fa55ca25adb79e"
+  version "2.1"
+  sha256 "40fd95ef12a416680465e72a1f1eeaaa5678ca9e28cdb063c5a19e9286c5b403"
 
   url "https://github.com/tame-gg/freshlock/releases/download/v#{version}/FreshLock.zip"
   name "FreshLock"
@@ -42,7 +42,7 @@ cask "freshlock" do
     FreshLock needs Accessibility permission to place its lock overlay above other
     apps. Grant it in System Settings → Privacy & Security → Accessibility.
 
-    FreshLock 2.0 is ad-hoc signed and is not Apple-notarized. After updating,
+    This build is ad-hoc signed and is not Apple-notarized. After updating,
     check Accessibility and grant access again if macOS asks.
 
     FreshLock is a userland deterrent, not an OS-enforced security boundary. See

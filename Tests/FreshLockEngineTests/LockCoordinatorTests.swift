@@ -57,6 +57,56 @@ struct LockCoordinatorTests {
         #expect(overlay.pidByBundleID[app.id] == 42)
     }
 
+    @Test func switchingToLibraryImmediatelyCoversEvenDuringGrace() {
+        let coordinator = coordinator()
+        defer { coordinator.stop() }
+        let config = Configuration(protectedApps: [app])
+        store.grantUnlock(app.id, scope: .untilSleep, sessionPID: 42)
+        coordinator.reconcile(config: config, liveByBundle: [app.id: [42]], frontID: app.id, frontPID: 42)
+        coordinator.reconcile(
+            config: config, liveByBundle: [app.id: [42]], frontID: FreshLockIdentity.mainBundleID, frontPID: 43
+        )
+        #expect(store.hasGrant(app.id))
+        #expect(overlay.pidByBundleID[app.id] == 42)
+        #expect(coordinator.securing.isEmpty)
+        coordinator.reconcile(config: config, liveByBundle: [app.id: [42]], frontID: app.id, frontPID: 42)
+        #expect(overlay.pidByBundleID.isEmpty)
+        #expect(coordinator.securing.isEmpty)
+        #expect(store.hasGrant(app.id))
+    }
+
+    @Test func expiredGraceKeepsCoverUntilAuthentication() {
+        let coordinator = coordinator()
+        defer { coordinator.stop() }
+        var config = Configuration(protectedApps: [app])
+        store.grantUnlock(app.id, scope: .untilSleep, sessionPID: 42)
+        coordinator.reconcile(config: config, liveByBundle: [app.id: [42]], frontID: app.id, frontPID: 42)
+        coordinator.reconcile(config: config, liveByBundle: [app.id: [42]], frontID: "other", frontPID: 43)
+        config.settings.gracePeriodSeconds = 0
+        coordinator.reconcile(config: config, liveByBundle: [app.id: [42]], frontID: "other", frontPID: 43)
+        #expect(!store.hasGrant(app.id))
+        #expect(overlay.pidByBundleID[app.id] == 42)
+        #expect(coordinator.securing.isEmpty)
+        coordinator.reconcile(config: config, liveByBundle: [app.id: [42]], frontID: app.id, frontPID: 42)
+        #expect(coordinator.securing[app.id] != nil)
+    }
+
+    @Test func switchAwayRespectsManualOnlyAndExplicitLock() {
+        let coordinator = coordinator()
+        defer { coordinator.stop() }
+        var rule = app
+        rule.relockPolicy = .manualOnly
+        let config = Configuration(protectedApps: [rule])
+        store.grantUnlock(app.id, scope: .untilLogout, sessionPID: 42)
+        coordinator.reconcile(config: config, liveByBundle: [app.id: [42]], frontID: app.id, frontPID: 42)
+        coordinator.reconcile(config: config, liveByBundle: [app.id: [42]], frontID: "other", frontPID: 43)
+        #expect(overlay.pidByBundleID.isEmpty)
+        store.lock(app.id)
+        coordinator.reconcile(config: config, liveByBundle: [app.id: [42]], frontID: "other", frontPID: 43)
+        #expect(overlay.pidByBundleID[app.id] == 42)
+        #expect(coordinator.securing.isEmpty)
+    }
+
     @Test func missedRelaunchReplacesStaleManualCover() {
         let coordinator = coordinator()
         defer { coordinator.stop() }

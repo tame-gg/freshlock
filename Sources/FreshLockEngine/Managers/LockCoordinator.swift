@@ -34,7 +34,8 @@ final class LockCoordinator {
 
     private var cancellables = Set<AnyCancellable>()
     var failureCounts: [String: Int] = [:]
-    private var lastFrontmostProtected: String?
+    var lastFrontmostProtected: String?
+    var coveredDuringGrace: [String: UnlockGrant] = [:]
     var authInFlight: Set<String> = []
     /// Track the whole sequence, including the waits before LA starts.
     var securing: [String: Task<Void, Never>] = [:]
@@ -100,6 +101,7 @@ final class LockCoordinator {
         closing.removeAll()
         failureCounts.removeAll()
         lastFrontmostProtected = nil
+        coveredDuringGrace.removeAll()
         store.lockAll()
         authInFlight.removeAll()
         awaitingManualUnlock.removeAll()
@@ -184,14 +186,13 @@ final class LockCoordinator {
             tearDownSessionUI(for: bundleID)
         }
 
-        // An installed overlay can be ordered out behind another app. Treating
-        // it as frontmost caused the poll to re-activate background apps.
+        reconcileBackground(config: config, liveByBundle: liveByBundle, frontID: frontID)
+        // Only the frontmost process may start an automatic prompt.
         guard let bundleID = frontID, let frontPID,
               let livePIDs = liveByBundle[bundleID], livePIDs.contains(frontPID),
               let app = config.protectedApp(for: bundleID), app.isEnabled,
               !store.isUnlockedWhileAlive(bundleID, livePIDs: livePIDs)
         else { return }
-        enforceSwitchAway(newFrontmost: bundleID, config: config)
         beginSecuring(app, config: config, pid: frontPID)
     }
 
@@ -227,6 +228,7 @@ final class LockCoordinator {
     }
 
     private func tearDownSessionUI(for bundleID: String) {
+        coveredDuringGrace[bundleID] = nil
         cancelSecuring(bundleID)
         closing.removeValue(forKey: bundleID)?.cancel()
         failureCounts[bundleID] = nil
@@ -260,6 +262,10 @@ final class LockCoordinator {
         guard let app = config.protectedApp(for: bundleID), app.isEnabled else { return }
         store.lock(bundleID)
         tearDownSessionUI(for: bundleID)
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+            presentOverlay(for: app, config: config, pid: pid, background: true)
+            return
+        }
         enforceSwitchAway(newFrontmost: bundleID, config: config)
         Log.lifecycle.info("Launch \(bundleID, privacy: .public) pid \(pid) - requiring auth")
         beginSecuring(app, config: config, pid: pid)
@@ -291,58 +297,6 @@ final class LockCoordinator {
 
 @MainActor
 extension LockCoordinator {
-    private func enforceSwitchAway(newFrontmost bundleID: String, config: Configuration) {
-        if FreshLockIdentity.transientFrontmostBundleIDs.contains(bundleID) {
-            return
-        }
-
-        if let previous = lastFrontmostProtected, previous != bundleID,
-           let prevApp = config.protectedApp(for: previous)
-        {
-            let policy = prevApp.effectiveRelockPolicy(default: config.settings.defaultRelockPolicy)
-            // Grace period softens focus flicker: skip switch-away relock briefly
-            // after a successful unlock so apps that resign/regain focus don't
-            // immediately re-prompt. `requireEveryLaunch` is paranoid mode:
-            // always relock on switch-away (same as `.afterSwitchingAway`).
-            let relockOnSwitchAway =
-                config.settings.requireEveryLaunch
-                    || {
-                        if case .afterSwitchingAway = policy {
-                            return true
-                        }
-                        return false
-                    }()
-            if relockOnSwitchAway, !isWithinGracePeriod(previous, config: config) {
-                store.lock(previous)
-            }
-            if securing[previous] != nil || overlay.isShowingOverlay(for: previous) {
-                // A sheet raised moments ago is almost certainly being torn down
-                // by the focus bounce that raising it caused, not by the user
-                // switching apps. Leave it alone; they are reaching for it.
-                let sheetIsProtected = authInFlight.contains(previous)
-                    && promptBudget.isWithinCancelGrace(previous)
-                if !sheetIsProtected {
-                    cancelSecuring(previous)
-                    awaitingManualUnlock.remove(previous)
-                }
-                visibility.stopKeeping(previous)
-                // Unpin rather than dismiss. Tearing the overlay down here left
-                // a still-locked app permanently uncovered: any focus bounce
-                // during the launch→auth handoff destroyed the cover, and the
-                // in-flight guard in `beginSecuring` then refused to rebuild it.
-                // Unpinned panels order out on their own while another app is
-                // frontmost and come straight back when the user returns.
-                overlay.unpinCover(for: previous)
-            }
-        }
-
-        if let app = config.protectedApp(for: bundleID), app.isEnabled {
-            lastFrontmostProtected = bundleID
-        } else if !FreshLockIdentity.transientFrontmostBundleIDs.contains(bundleID) {
-            lastFrontmostProtected = nil
-        }
-    }
-
     // MARK: - Secure + auth
 
     private func clearSecuringUI(for bundleID: String, lock: Bool = true) {
@@ -457,7 +411,7 @@ extension LockCoordinator {
     }
 
     /// Raise the lock cover for `app`, wired to Unlock and Quit.
-    func presentOverlay(for app: ProtectedApp, config: Configuration, pid: pid_t) {
+    func presentOverlay(for app: ProtectedApp, config: Configuration, pid: pid_t, background: Bool = false) {
         let bundleID = app.bundleIdentifier
         let running = runningApp(for: bundleID)
         overlay.showOverlay(
@@ -476,7 +430,11 @@ extension LockCoordinator {
                 onQuit: { [weak self] in self?.quitProtectedApp(app: app) }
             )
         )
-        visibility.unhide(bundleID)
+        if background {
+            overlay.unpinCover(for: bundleID)
+        } else {
+            visibility.unhide(bundleID)
+        }
     }
 
     private func requestUnlock(for bundleID: String) {
