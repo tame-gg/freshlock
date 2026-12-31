@@ -12,7 +12,7 @@ concurrency:
 jobs:
   build-test:
     name: Build & Test
-    runs-on: macos-15
+    runs-on: ${{ github.event_name == 'pull_request' && 'macos-15' || fromJSON('["self-hosted","macOS","ARM64","m1-pro"]') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -25,7 +25,8 @@ jobs:
             /Applications/Xcode.app
           do
             if [[ -d "$candidate" ]]; then
-              sudo xcode-select -s "$candidate"
+              export DEVELOPER_DIR="$candidate/Contents/Developer"
+              echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
               break
             fi
           done
@@ -43,12 +44,15 @@ jobs:
 
   lint:
     name: SwiftLint & SwiftFormat
-    runs-on: macos-15
+    runs-on: ${{ github.event_name == 'pull_request' && 'macos-15' || fromJSON('["self-hosted","macOS","ARM64","m1-pro"]') }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Install tools
-        run: brew install swiftlint swiftformat
+        run: |
+          if ! command -v swiftlint || ! command -v swiftformat; then
+            brew install swiftlint swiftformat
+          fi
 
       - name: SwiftLint
         run: swiftlint --strict
@@ -58,7 +62,7 @@ jobs:
 
   package:
     name: Package .app
-    runs-on: macos-15
+    runs-on: ${{ github.event_name == 'pull_request' && 'macos-15' || fromJSON('["self-hosted","macOS","ARM64","m1-pro"]') }}
     needs: [build-test]
     steps:
       - uses: actions/checkout@v4

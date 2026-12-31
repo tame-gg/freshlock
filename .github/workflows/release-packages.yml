@@ -1,0 +1,48 @@
+name: release packages
+on:
+  workflow_call:
+
+jobs:
+  release:
+    if: github.repository == 'tame-gg/freshlock' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    name: Build, sign, notarize & publish
+    runs-on: [self-hosted, macOS, ARM64, m1-pro]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          for candidate in \
+            /Applications/Xcode_16.4.app \
+            /Applications/Xcode_16.3.app \
+            /Applications/Xcode_16.2.app \
+            /Applications/Xcode.app
+          do
+            if [[ -d "$candidate" ]]; then
+              export DEVELOPER_DIR="$candidate/Contents/Developer"
+              echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+              break
+            fi
+          done
+          xcode-select -p
+          xcodebuild -version || true
+
+      - name: Test
+        run: swift test
+
+      - name: Build, sign, zip & checksum
+        env:
+          SIGNING_IDENTITY: ${{ secrets.SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: Scripts/package-release.sh dist
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          files: |
+            dist/FreshLock.zip
+            dist/FreshLock.zip.sha256
+          generate_release_notes: true
